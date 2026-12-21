@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">NEXUS Launcher</string>
+    <string name="launcher_brand_name">NEXUS</string>
+    <string name="search_apps_hint">Buscar aplicaciones…</string>
+    <string name="app_drawer_title">Aplicaciones</string>
+    <string name="nexus_settings_title">NEXUS Settings</string>
+    <string name="nexus_apps_title">NEXUS Apps</string>
+    <string name="nexus_updater_title">NEXUS Update Center</string>
+    <string name="wallpaper_manager_title">Wallpapers</string>
+    <string name="widgets_title">Widgets</string>
+    <string name="desktop_mode_title">NEXUS Desktop Mode</string>
+    <string name="cd_open_drawer">Abrir cajón de aplicaciones</string>
+    <string name="cd_open_settings">Abrir NEXUS Settings</string>
+    <string name="cd_add_widget">Añadir widget</string>
+    <string name="cd_search">Buscar</string>
+    <string name="cd_back">Volver</string>
+    <string name="cd_close">Cerrar</string>
+    <string name="cd_app_icon">Icono de aplicación</string>
+    <string name="cd_folder_icon">Carpeta de aplicaciones</string>
+    <string name="cd_wallpaper_preview">Vista previa del fondo de pantalla</string>
+    <string name="set_default_launcher">Establecer como launcher predeterminado</string>
+    <string name="default_launcher_active">NEXUS Launcher está activo como predeterminado</string>
+    <string name="error_no_app_found">No se pudo abrir la aplicación.</string>
+    <string name="error_no_store_found">No se encontró una tienda compatible en este dispositivo.</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "NEXUS Launcher",
+  "description": "Launcher Android avanzado, adaptable y modular para teléfonos y tablets, primer paso hacia NEXUS OS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
