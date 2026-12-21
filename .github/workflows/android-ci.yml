@@ -42,6 +42,17 @@ jobs:
       - name: Run unit tests (Debug)
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-launcher-unit-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Assemble Debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
@@ -50,4 +61,5 @@ jobs:
         with:
           name: nexus-launcher-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
           retention-days: 7
