@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>NEXUS Browser</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="chrome">
+    <div id="tabBar" class="tab-bar"></div>
+    <div class="nav-bar">
+      <button id="btnBack" title="Atrás">←</button>
+      <button id="btnFwd" title="Adelante">→</button>
+      <button id="btnReload" title="Recargar (Ctrl+R)">↻</button>
+      <form id="omniForm"><input id="omnibox" placeholder="Buscar con NEXUS Search o escribir dirección HTTPS…" /></form>
+      <button id="btnBookmark" title="Marcador (Ctrl+D)">☆</button>
+      <button id="btnZoomOut" title="Reducir zoom (Ctrl+-)">−</button>
+      <button id="btnZoomIn" title="Aumentar zoom (Ctrl++)">+</button>
+      <button id="btnPanel" title="Historial, descargas y privacidad">☰</button>
+    </div>
+    <div id="bookmarkBar" class="bookmark-bar"></div>
+    <div id="securityBanner" class="security-banner hidden"></div>
+  </header>
+  <main id="viewport" class="viewport"></main>
+  <aside id="sidePanel" class="side-panel hidden"></aside>
+  <script src="app.js"></script>
+</body>
+</html>

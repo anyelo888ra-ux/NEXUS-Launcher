@@ -1,14 +1,15 @@
 # Política de Seguridad
 
-## Principios de seguridad en NEXUS Launcher
+Consulta también [`docs/SECURITY.md`](docs/SECURITY.md).
 
-- **Sin instalaciones silenciosas**: NEXUS Launcher nunca intenta omitir las protecciones de Android ni usa permisos privilegiados de sistema para instalar paquetes.
-- **Verificación de APK**: Antes de lanzar el instalador oficial de Android mediante `FileProvider`, cada APK descargado o seleccionado se valida con `PackageManager.getPackageArchiveInfo()` y se calcula su hash **SHA-256**. Si la release de GitHub incluye un hash SHA-256 y no coincide, el archivo se descarta inmediatamente.
-- **Sin claves privadas en el repositorio**: Los keystores de firma de producción se inyectan únicamente en CI/CD mediante GitHub Secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_PASSWORD`).
-- **Permisos mínimos**:
-  - Selección de fondos de pantalla mediante **Android Photo Picker** (cero permisos de almacenamiento).
-  - Visibilidad de paquetes mediante declaraciones `<queries>` específicas en `AndroidManifest.xml` en lugar de `QUERY_ALL_PACKAGES`.
+## Principios de seguridad en NEXUS Ecosystem
+
+- **Sin instalaciones silenciosas**: NEXUS nunca omite las protecciones del sistema operativo ni ejecuta comandos arbitrarios con privilegios elevados.
+- **Claves únicamente en servidor**: las API keys de proveedores de IA se configuran exclusivamente en el entorno del servidor `ai-core/`. Nunca se incrustan en el APK Android, aplicaciones Desktop/Browser ni en la web estática `website/`.
+- **Verificación de APK e instaladores**: cada workflow genera archivos `SHA256SUMS-*.txt`. Antes de lanzar el instalador oficial de Android mediante `FileProvider`, se valida con `PackageManager.getPackageArchiveInfo()` y se comprueba el hash **SHA-256**.
+- **Herramientas de IA con confirmación**: las acciones que navegan pantallas o modifican preferencias exigen confirmación explícita del usuario.
+- **Permisos mínimos**: fondos de pantalla vía Android Photo Picker, copias JSON vía Storage Access Framework y visibilidad de paquetes mediante `<queries>`.
 
 ## Reportar una vulnerabilidad
 
-Si detectas un problema de seguridad, abre un aviso privado (Security Advisory) en el repositorio `anyelo888ra-ux/NEXUS-Launcher` antes de divulgar detalles públicamente.
+Abre un aviso privado (Security Advisory) en `anyelo888ra-ux/NEXUS-Launcher` antes de divulgar detalles públicamente.

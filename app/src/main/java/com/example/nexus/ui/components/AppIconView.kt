@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -37,6 +38,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -48,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.nexus.core.model.AppFolder
 import com.example.nexus.core.model.DesktopItemType
+import com.example.nexus.core.model.IconPackStyle
 import com.example.nexus.core.model.IconShapePreset
 import com.example.nexus.core.model.InstalledApp
 
@@ -72,10 +76,22 @@ fun AppIconTile(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    badgeDot: Boolean = false
+    badgeDot: Boolean = false,
+    iconPackStyle: IconPackStyle = IconPackStyle.SYSTEM
 ) {
     val shape = remember(iconShapePreset) { iconShapeFor(iconShapePreset) }
     val imageBitmap = remember(iconBitmap) { iconBitmap?.asImageBitmap() }
+    val colorFilter = remember(iconPackStyle) {
+        if (iconPackStyle == IconPackStyle.NEXUS_MONO) {
+            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.12f) })
+        } else null
+    }
+    val borderColor = when (iconPackStyle) {
+        IconPackStyle.NEON_OUTLINE -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+        IconPackStyle.DARK_GLASS -> Color.White.copy(alpha = 0.24f)
+        IconPackStyle.NEXUS_MONO -> MaterialTheme.colorScheme.outline
+        IconPackStyle.SYSTEM -> Color.Transparent
+    }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -97,13 +113,21 @@ fun AppIconTile(
                     else Modifier
                 )
                 .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
+                .background(
+                    if (iconPackStyle == IconPackStyle.DARK_GLASS) Color(0xFF0E1626).copy(alpha = 0.88f)
+                    else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
+                )
+                .then(
+                    if (iconPackStyle != IconPackStyle.SYSTEM) Modifier.border(1.5.dp, borderColor, shape)
+                    else Modifier
+                )
         ) {
             if (imageBitmap != null) {
                 Image(
                     bitmap = imageBitmap,
                     contentDescription = label,
                     contentScale = ContentScale.Crop,
+                    colorFilter = colorFilter,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -162,6 +186,7 @@ fun NexusShortcutTile(
         DesktopItemType.SHORTCUT_WALLPAPERS -> Icons.Rounded.Wallpaper to listOf(Color(0xFF14B8A6), Color(0xFF0F766E))
         DesktopItemType.SHORTCUT_UPDATER -> Icons.Rounded.SystemUpdate to listOf(Color(0xFF6366F1), Color(0xFF4338CA))
         DesktopItemType.SHORTCUT_DESKTOP_MODE -> Icons.Rounded.DesktopWindows to listOf(Color(0xFF8B5CF6), Color(0xFF0EA5E9))
+        DesktopItemType.SHORTCUT_ECOSYSTEM -> Icons.Rounded.Hub to listOf(Color(0xFF0EA5E9), Color(0xFF34D399))
         else -> Icons.Rounded.Apps to listOf(Color(0xFF0EA5E9), Color(0xFF14B8A6))
     }
 

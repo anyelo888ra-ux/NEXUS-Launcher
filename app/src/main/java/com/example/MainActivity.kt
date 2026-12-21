@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,10 +25,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.nexus.ai.NexusAiScreen
 import com.example.nexus.apps.NexusAppsScreen
 import com.example.nexus.core.model.AppScreen
 import com.example.nexus.core.model.LayoutProfile
+import com.example.nexus.core.model.ThemeMode
 import com.example.nexus.desktop.DesktopModeInfoScreen
+import com.example.nexus.ecosystem.EcosystemScreen
 import com.example.nexus.ui.NexusViewModel
 import com.example.nexus.ui.drawer.AppDrawerOverlay
 import com.example.nexus.ui.home.HomeScreen
@@ -53,6 +57,7 @@ class MainActivity : ComponentActivity() {
             val folders by viewModel.folders.collectAsStateWithLifecycle()
             val widgets by viewModel.widgets.collectAsStateWithLifecycle()
             val isDrawerOpen by viewModel.isDrawerOpen.collectAsStateWithLifecycle()
+            val isDrawerSearchFocused by viewModel.isDrawerSearchFocused.collectAsStateWithLifecycle()
             val openFolderId by viewModel.openFolderId.collectAsStateWithLifecycle()
             val showWidgetPicker by viewModel.showWidgetPicker.collectAsStateWithLifecycle()
             val systemWidgets by viewModel.systemWidgets.collectAsStateWithLifecycle()
@@ -153,6 +158,7 @@ class MainActivity : ComponentActivity() {
                                         folders = folders,
                                         settings = settings,
                                         isTablet = isTablet,
+                                        focusSearch = isDrawerSearchFocused,
                                         onClose = viewModel::closeDrawer,
                                         onLaunchApp = { app ->
                                             viewModel.closeDrawer()
@@ -194,6 +200,8 @@ class MainActivity : ComponentActivity() {
                                         .onFailure { viewModel.emitToast("Abre Ajustes > Apps > App de inicio para seleccionar NEXUS.") }
                                 },
                                 onNavigate = viewModel::navigateTo,
+                                onExportSettingsJson = viewModel::exportSettingsJson,
+                                onImportSettingsJson = viewModel::importSettingsJson,
                                 onResetAll = viewModel::resetSettingsAndLayout
                             )
 
@@ -236,9 +244,12 @@ class MainActivity : ComponentActivity() {
                             AppScreen.UPDATE_CENTER -> UpdateCenterScreen(
                                 updateState = updateState,
                                 lastCheckEpochMs = settings.lastUpdateCheckEpochMs,
+                                currentChannel = settings.updateChannel,
+                                onChangeChannel = viewModel::setUpdateChannel,
                                 onBack = viewModel::navigateBackHome,
                                 onCheckNow = { viewModel.checkForUpdates(silent = false) },
                                 onDownload = viewModel::downloadUpdate,
+                                onCancelDownload = viewModel::cancelUpdateDownload,
                                 onInstallApk = viewModel::installInspectedApk,
                                 onPostpone = viewModel::postponeUpdate,
                                 onOpenGitHub = viewModel::openReleasePage
@@ -246,6 +257,23 @@ class MainActivity : ComponentActivity() {
 
                             AppScreen.DESKTOP_MODE_INFO -> DesktopModeInfoScreen(
                                 onBack = viewModel::navigateBackHome
+                            )
+
+                            AppScreen.ECOSYSTEM -> EcosystemScreen(
+                                settings = settings,
+                                onBack = viewModel::navigateBackHome,
+                                onNavigate = viewModel::navigateTo,
+                                onOpenExternal = viewModel::openReleasePage
+                            )
+
+                            AppScreen.AI_ASSISTANT -> NexusAiScreen(
+                                settings = settings,
+                                onBack = viewModel::navigateBackHome,
+                                onNavigate = viewModel::navigateTo,
+                                onChangeTheme = { mode: ThemeMode ->
+                                    viewModel.updateSettings { it.copy(themeMode = mode) }
+                                },
+                                onUpdateSettings = viewModel::updateSettings
                             )
                         }
                     }
@@ -263,5 +291,14 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         viewModel.refreshDefaultLauncherStatus()
         viewModel.refreshStoreCatalog()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        ) {
+            viewModel.evictMemoryCache()
+        }
     }
 }

@@ -1,6 +1,6 @@
-# Contribuir a NEXUS Launcher
+# Contribuir a NEXUS Ecosystem
 
-¡Gracias por ayudar a construir el primer paso hacia **NEXUS OS**!
+¡Gracias por ayudar a construir el ecosistema **NEXUS** y el futuro **NEXUS OS**!
 
 ## Flujo de trabajo
 
@@ -8,16 +8,15 @@
    ```bash
    git checkout -b feat/mi-mejora
    ```
-2. Sigue la arquitectura modular descrita en `docs/ARCHITECTURE.md`.
-3. Asegúrate de que:
-   - No se incluyen claves privadas, keystores ni tokens.
-   - No se añaden permisos amplios innecesarios (por ejemplo, usa `PickVisualMedia` en vez de `READ_MEDIA_IMAGES`).
-   - Las pruebas unitarias pasan localmente (`./gradlew :app:testDebugUnitTest`).
-4. Abre un Pull Request hacia `main`. GitHub Actions ejecutará `android-ci.yml` automáticamente.
-
-## Convenciones de código
-
-- Kotlin y Jetpack Compose con Material 3.
-- Estado reactivo con `ViewModel` + `StateFlow` + `collectAsStateWithLifecycle()`.
-- Mantener los archivos bajo ~500 líneas y separados por responsabilidad.
-- Todo texto visible en la interfaz debe estar en español claro y coherente.
+2. Respeta la estructura modular (`app/`, `desktop/`, `browser/`, `search-backend/`, `ai-core/`, `shared-api/`, `website/`).
+3. Antes de abrir un Pull Request, verifica:
+   - Sin claves privadas, keystores ni API keys en el código.
+   - Sin permisos amplios innecesarios en Android.
+   - Todas las pruebas pasan localmente:
+     ```bash
+     ./gradlew test :app:testDebugUnitTest
+     node --test ai-core/tests/ai-core.test.js desktop/tests/desktop.test.js browser/tests/browser.test.js
+     python3 -m unittest discover -s search-backend/tests -t search-backend -v
+     (cd website && npm test)
+     ```
+4. Los workflows independientes de GitHub Actions (`android-build.yml`, `desktop-build.yml`, `website-deploy.yml`, `quality.yml`) validarán cada módulo de forma aislada.

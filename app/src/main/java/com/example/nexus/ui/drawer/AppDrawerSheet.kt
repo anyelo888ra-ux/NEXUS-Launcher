@@ -29,7 +29,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddToHomeScreen
+import androidx.compose.material.icons.automirrored.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -54,6 +54,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,9 +62,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import com.example.nexus.core.model.AppCategory
 import com.example.nexus.core.model.AppFolder
 import com.example.nexus.core.model.DrawerSortOrder
@@ -78,6 +82,7 @@ fun AppDrawerOverlay(
     folders: List<AppFolder>,
     settings: LauncherSettings,
     isTablet: Boolean,
+    focusSearch: Boolean = false,
     onClose: () -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
     onAddToHome: (InstalledApp) -> Unit,
@@ -106,6 +111,18 @@ fun AppDrawerOverlay(
         var selectedAppMenu by remember { mutableStateOf<InstalledApp?>(null) }
         var folderDialogApp by remember { mutableStateOf<InstalledApp?>(null) }
         var newFolderName by remember { mutableStateOf("") }
+        val searchFocusRequester = remember { FocusRequester() }
+
+        LaunchedEffect(visible, focusSearch) {
+            if (visible && focusSearch) {
+                delay(120L)
+                runCatching { searchFocusRequester.requestFocus() }
+            }
+        }
+
+        val hiddenCount = remember(apps) {
+            apps.count { it.isHidden }
+        }
 
         val favoriteApps = remember(apps) {
             apps.filter { it.isFavorite && !it.isHidden }
@@ -158,7 +175,12 @@ fun AppDrawerOverlay(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "${filteredApps.size} visibles · ${settings.drawerSortOrder.label}",
+                            text = if (showHiddenVault) {
+                                "${filteredApps.size} ocultas en bóveda local"
+                            } else {
+                                val hiddenSuffix = if (hiddenCount > 0) " · $hiddenCount ocultas" else ""
+                                "${filteredApps.size} visibles$hiddenSuffix · ${settings.drawerSortOrder.label}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -237,6 +259,7 @@ fun AppDrawerOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
+                        .focusRequester(searchFocusRequester)
                         .testTag("drawer_search_input")
                 )
 
@@ -295,6 +318,7 @@ fun AppDrawerOverlay(
                                         labelSizeSp = settings.labelSizeSp,
                                         lightweightMode = settings.lightweightMode,
                                         textColor = MaterialTheme.colorScheme.onSurface,
+                                        iconPackStyle = settings.iconPackStyle,
                                         onClick = { onLaunchApp(app) },
                                         onLongClick = { selectedAppMenu = app }
                                     )
@@ -349,6 +373,7 @@ fun AppDrawerOverlay(
                                 lightweightMode = settings.lightweightMode,
                                 textColor = MaterialTheme.colorScheme.onBackground,
                                 badgeDot = app.isFavorite,
+                                iconPackStyle = settings.iconPackStyle,
                                 onClick = { onLaunchApp(app) },
                                 onLongClick = { selectedAppMenu = app }
                             )
@@ -371,7 +396,7 @@ fun AppDrawerOverlay(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
-                        ActionRow(Icons.Rounded.AddToHomeScreen, "Añadir al escritorio") {
+                        ActionRow(Icons.AutoMirrored.Rounded.AddToHomeScreen, "Añadir al escritorio") {
                             onAddToHome(app); selectedAppMenu = null
                         }
                         ActionRow(Icons.Rounded.Dock, "Fijar en el dock") {

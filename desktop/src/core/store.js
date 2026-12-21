@@ -1,0 +1,99 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const DEFAULT_STATE = {
+  settings: {
+    theme: 'dark',
+    language: 'es',
+    updateChannel: 'stable',
+    searchBackendUrl: 'http://127.0.0.1:8787',
+    browserPath: '',
+    autoCheckUpdates: true,
+    keepVmsInBackground: false
+  },
+  vms: [],
+  downloads: [],
+  logs: []
+};
+
+class DesktopStore {
+  constructor(storageDir) {
+    this.storageDir = storageDir;
+    this.filePath = path.join(storageDir, 'nexus-desktop-state.json');
+    fs.mkdirSync(storageDir, { recursive: true });
+    this.state = this._load();
+  }
+
+  _load() {
+    if (!fs.existsSync(this.filePath)) {
+      return structuredClone(DEFAULT_STATE);
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
+      return {
+        settings: { ...DEFAULT_STATE.settings, ...(parsed.settings || {}) },
+        vms: Array.isArray(parsed.vms) ? parsed.vms : [],
+        downloads: Array.isArray(parsed.downloads) ? parsed.downloads : [],
+        logs: Array.isArray(parsed.logs) ? parsed.logs.slice(-200) : []
+      };
+    } catch {
+      return structuredClone(DEFAULT_STATE);
+    }
+  }
+
+  save() {
+    const tmp = `${this.filePath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2), 'utf8');
+    fs.renameSync(tmp, this.filePath);
+  }
+
+  log(level, message, details = null) {
+    this.state.logs.push({
+      timestamp: new Date().toISOString(),
+      level,
+      message,
+      details
+    });
+    if (this.state.logs.length > 200) {
+      this.state.logs = this.state.logs.slice(-200);
+    }
+    this.save();
+  }
+
+  deleteVm(vmId, { confirmed = false, removeFiles = false } = {}) {
+    if (!confirmed) {
+      throw new Error('Se requiere confirmación explícita antes de eliminar una máquina virtual.');
+    }
+    const vm = this.state.vms.find((v) => v.id === vmId);
+    if (!vm) return false;
+    this.state.vms = this.state.vms.filter((v) => v.id !== vmId);
+    if (removeFiles && vm.vmDir && vm.vmDir.startsWith(this.storageDir) && fs.existsSync(vm.vmDir)) {
+      fs.rmSync(vm.vmDir, { recursive: true, force: true });
+    }
+    this.log('info', `VM eliminada: ${vm.name}`);
+    return true;
+  }
+
+  getStorageSummary() {
+    const folderSize = (dirPath) => {
+      if (!fs.existsSync(dirPath)) return 0;
+      let total = 0;
+      for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+        const full = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) total += folderSize(full);
+        else total += fs.statSync(full).size;
+      }
+      return total;
+    };
+    return {
+      storageDir: this.storageDir,
+      vmsBytes: folderSize(path.join(this.storageDir, 'vms')),
+      isosBytes: folderSize(path.join(this.storageDir, 'isos')),
+      vmCount: this.state.vms.length
+    };
+  }
+}
+
+module.exports = { DesktopStore, DEFAULT_STATE };

@@ -1,0 +1,67 @@
+name: Windows Desktop Build
+
+on:
+  pull_request:
+    branches: [ main, develop ]
+    paths:
+      - 'desktop/**'
+      - 'shared-api/**'
+      - '.github/workflows/desktop-build.yml'
+  push:
+    branches: [ main ]
+    paths:
+      - 'desktop/**'
+      - 'shared-api/**'
+      - '.github/workflows/desktop-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-desktop:
+    name: Test & Package NEXUS Desktop (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify desktop project exists
+        shell: bash
+        run: test -f desktop/package.json
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run unit tests
+        run: node --test desktop/tests/desktop.test.js
+
+      - name: Install Electron dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Build Windows installer & portable
+        working-directory: desktop
+        run: npm run dist:win
+
+      - name: Compute SHA-256 checksums
+        shell: bash
+        run: |
+          mkdir -p artifacts/desktop
+          cp desktop/dist/*.exe artifacts/desktop/
+          (cd artifacts/desktop && sha256sum *.exe > SHA256SUMS-desktop.txt)
+          cat artifacts/desktop/SHA256SUMS-desktop.txt
+
+      - name: Upload Windows Desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-desktop-windows-installer
+          path: artifacts/desktop/*
+          retention-days: 14

@@ -14,6 +14,9 @@ interface LauncherDao {
     @Query("SELECT * FROM desktop_items ORDER BY isInDock DESC, page ASC, position ASC, id ASC")
     fun observeDesktopItems(): Flow<List<DesktopItemEntity>>
 
+    @Query("SELECT * FROM desktop_items")
+    suspend fun getAllDesktopItems(): List<DesktopItemEntity>
+
     @Query("SELECT COUNT(*) FROM desktop_items")
     suspend fun countDesktopItems(): Int
 
@@ -35,12 +38,18 @@ interface LauncherDao {
     @Query("DELETE FROM desktop_items WHERE packageName = :packageName")
     suspend fun deleteDesktopItemsByPackage(packageName: String)
 
+    @Query("UPDATE desktop_items SET label = :newLabel WHERE folderId = :folderId")
+    suspend fun updateDesktopItemLabelByFolder(folderId: Long, newLabel: String)
+
     @Query("DELETE FROM desktop_items")
     suspend fun clearDesktopItems()
 
     // Folders
     @Query("SELECT * FROM folders ORDER BY page ASC, position ASC, id ASC")
     fun observeFolders(): Flow<List<FolderEntity>>
+
+    @Query("SELECT * FROM folders")
+    suspend fun getAllFolders(): List<FolderEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFolder(folder: FolderEntity): Long

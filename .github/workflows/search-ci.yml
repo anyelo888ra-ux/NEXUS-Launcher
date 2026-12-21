@@ -1,0 +1,41 @@
+name: NEXUS Search CI
+
+on:
+  pull_request:
+    branches: [ main, develop ]
+    paths:
+      - 'search-backend/**'
+      - '.github/workflows/search-ci.yml'
+  push:
+    branches: [ main ]
+    paths:
+      - 'search-backend/**'
+      - '.github/workflows/search-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: search-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-search:
+    name: Test NEXUS Search (Python 3.11 + SQLite FTS5)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Verify SQLite FTS5 support
+        run: python3 -c "import sqlite3; c=sqlite3.connect(':memory:'); c.execute('CREATE VIRTUAL TABLE t USING fts5(x)'); print('FTS5 OK')"
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s search-backend/tests -t search-backend -v

@@ -4,6 +4,15 @@ Todos los cambios notables en **NEXUS Launcher** se documentarán en este archiv
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] - 2026-12-20
+
+### Añadido
+- **NEXUS Official Website (`website/`)**: generador estático preparado para GitHub Pages con 13 rutas, `404.html`, `sitemap.xml`, `robots.txt`, tema oscuro/claro, página de descargas en vivo desde GitHub Releases API con SHA-256 y demostraciones interactivas etiquetadas en `/preview/`.
+- **NEXUS AI Core (`ai-core/`)**: servidor proxy modular con adaptadores (`local`, `gemini`, `openai_compatible`, `ollama`), credenciales solo en servidor, sesiones opcionales y herramientas autorizadas con confirmación explícita.
+- **Integración Android de NEXUS AI (`nexus/ai/`)**: nueva pantalla `NexusAiScreen`, cliente `NexusAiClient` con respaldo local transparente y persistencia en `SettingsStore` y `SettingsBackupCodec`.
+- **Workflows independientes de GitHub Actions**: `android-build.yml`, `desktop-build.yml`, `website-deploy.yml`, `unified-release.yml` y `quality.yml`.
+- **Documentación ampliada**: `docs/AI.md`, `docs/WEBSITE.md`, `docs/INSTALL.md`, `docs/SECURITY.md`.
+
 ## [1.0.0] - 2026-12-20
 
 ### Añadido

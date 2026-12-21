@@ -1,0 +1,14 @@
+{
+  "name": "nexus-official-website",
+  "version": "2.0.0",
+  "description": "Sitio web oficial estático del ecosistema NEXUS, optimizado para GitHub Pages.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "validate": "node scripts/validate.mjs",
+    "test": "node scripts/build.mjs && node scripts/validate.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {}
+}

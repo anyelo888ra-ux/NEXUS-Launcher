@@ -1,0 +1,135 @@
+openapi: 3.1.0
+info:
+  title: NEXUS Ecosystem Shared API
+  version: 1.0.0
+  description: >
+    Contratos compartidos entre NEXUS Launcher (Android), NEXUS Desktop (Windows),
+    NEXUS Browser y NEXUS Search Backend.
+servers:
+  - url: http://127.0.0.1:8787
+    description: Instancia local de NEXUS Search Backend
+paths:
+  /api/health:
+    get:
+      summary: Estado del backend y estadísticas básicas del índice
+      responses:
+        '200':
+          description: Estado operativo
+  /api/search:
+    get:
+      summary: Búsqueda híbrida (índice propio SQLite FTS5 + fuentes externas transparentes)
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [web, images, news]
+            default: web
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+        - name: domain
+          in: query
+          schema:
+            type: string
+        - name: hybrid
+          in: query
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: Resultados paginados con atribución de origen
+  /api/suggest:
+    get:
+      summary: Sugerencias de autocompletado desde el índice local y búsquedas previas opcionales
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Lista de sugerencias
+  /api/stats:
+    get:
+      summary: Estadísticas de documentos indexados, cola de URLs y últimos rastreos
+      responses:
+        '200':
+          description: Métricas del índice
+  /api/index/enqueue:
+    post:
+      summary: Añadir URL pública HTTP/HTTPS a la cola de rastreo (respetando robots.txt)
+      responses:
+        '202':
+          description: URL encolada
+  /api/index/crawl-one:
+    post:
+      summary: Procesar el siguiente elemento pendiente de la cola de rastreo
+      responses:
+        '200':
+          description: Resultado del rastreo e indexado
+components:
+  schemas:
+    UpdateChannel:
+      type: string
+      enum: [stable, beta, development]
+    VmProfile:
+      type: string
+      enum: [low_power, balanced, performance]
+    VirtualMachineConfig:
+      type: object
+      required: [id, name, androidVersion, architecture, ramMb, cpuCores, diskGb, profile]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        androidVersion:
+          type: string
+          enum: ["9", "10", "11"]
+        architecture:
+          type: string
+          enum: [x86, x86_64]
+        ramMb:
+          type: integer
+          minimum: 1024
+        cpuCores:
+          type: integer
+          minimum: 1
+        diskGb:
+          type: integer
+          minimum: 8
+        resolution:
+          type: string
+          example: "1280x720"
+        orientation:
+          type: string
+          enum: [landscape, portrait]
+        networkMode:
+          type: string
+          enum: [user_nat, offline]
+        graphicsMode:
+          type: string
+          enum: [auto, std, virtio, swangle]
+        sharedFolderPath:
+          type: string
+          nullable: true
+        profile:
+          $ref: '#/components/schemas/VmProfile'

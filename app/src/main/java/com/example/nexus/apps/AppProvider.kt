@@ -113,16 +113,35 @@ object ApkInstallerHelper {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    const val MAX_APK_BYTES: Long = 200L * 1024L * 1024L
+
     fun copyUriToInternalApk(context: Context, uri: Uri, displayName: String): File? {
         return runCatching {
             val dir = File(context.filesDir, "apks").apply { mkdirs() }
+            dir.listFiles()?.forEach { if (it.isFile) it.delete() }
             val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .trimStart('.')
                 .ifBlank { "selected_package.apk" }
                 .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
             val target = File(dir, safeName)
+            val baseCanonical = dir.canonicalPath + File.separator
+            if (!target.canonicalPath.startsWith(baseCanonical)) {
+                return null
+            }
+            var totalCopied = 0L
             context.contentResolver.openInputStream(uri)?.use { input ->
                 target.outputStream().use { output ->
-                    input.copyTo(output)
+                    val buffer = ByteArray(16 * 1024)
+                    var read = input.read(buffer)
+                    while (read >= 0) {
+                        totalCopied += read
+                        if (totalCopied > MAX_APK_BYTES) {
+                            target.delete()
+                            return null
+                        }
+                        output.write(buffer, 0, read)
+                        read = input.read(buffer)
+                    }
                 }
             } ?: return null
             target
@@ -285,7 +304,10 @@ object ApkInstallerHelper {
 
     fun openExternalUrl(context: Context, url: String): Boolean {
         return runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            val uri = Uri.parse(url.trim())
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "https" && scheme != "http") return false
+            val intent = Intent(Intent.ACTION_VIEW, uri)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
             true

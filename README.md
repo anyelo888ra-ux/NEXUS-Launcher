@@ -1,54 +1,61 @@
-# NEXUS Launcher
+# NEXUS Ecosystem 2.0
 
-**NEXUS Launcher** es un launcher Android moderno, ligero, adaptable y modular diseñado para **teléfonos y tablets**. Es el primer paso visual y funcional hacia **NEXUS OS**.
+**NEXUS** es un ecosistema modular multiplataforma centrado en **NEXUS Launcher** (Android), acompañado de **NEXUS Desktop** (Windows 10/11 con QEMU), **NEXUS Browser**, **NEXUS Search**, **NEXUS AI Core** y la **Web Oficial** preparada para GitHub Pages.
 
-Identidad del paquete: `ai.nexus.launcher`
-
----
-
-## Características principales
-
-- **Launcher predeterminado real**: Declara `CATEGORY_HOME` y `CATEGORY_DEFAULT` y permite configurarse mediante `RoleManager.ROLE_HOME` / Ajustes de Android.
-- **Escritorio adaptable teléfono/tablet**: Cuadrícula responsive con páginas múltiples (`HorizontalPager`), dock flotante configurable, reloj/fecha minimalista, barra de búsqueda y diseño automático para pantallas amplias.
-- **Cajón de aplicaciones real**: Basado en `PackageManager`, caché `LruCache`, actualización automática ante instalaciones/desinstalaciones (`BroadcastReceiver`), búsqueda en vivo, orden alfabético / reciente / más usadas, categorías, favoritas y bóveda local de apps ocultas.
-- **Carpetas de aplicaciones**: Vista previa 2×2, ventana modal, renombrado, añadir/quitar aplicaciones y eliminación persistente con Room.
-- **Widgets reales de Android**: Integración con `AppWidgetHost` y `AppWidgetManager` para vincular widgets del sistema con autorización oficial, además de widgets integrados **NEXUS** (Pulso del dispositivo RAM/Batería/Almacenamiento y Centro rápido).
-- **NEXUS Apps**: Gestor de apps instaladas (abrir, info, desinstalar mediante diálogo oficial), arquitectura modular de tiendas (Google Play Store, Aurora Store, NEXUS Store futura) e **Instalador APK local** con inspección de archivo y verificación SHA-256.
-- **Wallpaper Manager**: Selección con **Android Photo Picker** (sin permisos amplios de almacenamiento), colección de 4 wallpapers originales incluidos, ajuste de zoom/desplazamiento, aplicación real al escritorio y pantalla de bloqueo vía `WallpaperManager`.
-- **NEXUS Settings**: 7 categorías persistentes con DataStore (*Personalización, Pantalla, Dock, Aplicaciones, Gestos, Rendimiento y Sistema*).
-- **NEXUS Update Center**: Consulta `GitHub Releases API` (`anyelo888ra-ux/NEXUS-Launcher`), compara versiones SemVer, muestra notas de cambios, descarga APK con barra de progreso, verifica SHA-256 y abre el instalador oficial de Android.
-- **NEXUS Desktop Mode (arquitectura preparada)**: Módulo separado (`desktop/`) con inspección real de capacidades multiventana, freeform y AVF del dispositivo.
+Repositorio oficial: `https://github.com/anyelo888ra-ux/NEXUS-Launcher`
 
 ---
 
-## Requisitos y compilación
+## Componentes del ecosistema
 
-Consulta [`docs/BUILD.md`](docs/BUILD.md) para instrucciones detalladas.
+| Componente | Carpeta | Tecnología | Propósito |
+| --- | --- | --- | --- |
+| **NEXUS Launcher** | `app/` | Android (Kotlin, Jetpack Compose, Room, DataStore) | Launcher predeterminado teléfono/tablet, widgets reales, carpetas, temas, actualizador multicanal, Ecosystem y cliente NEXUS AI |
+| **NEXUS Desktop** | `desktop/` | Windows 10/11 (Electron, Node.js, QEMU) | Detección de hardware, catálogo verificado Android 9/10/11 y VMs Android reales |
+| **NEXUS Browser** | `browser/` | Windows 10/11 (Electron / Chromium) | Navegador oficial con pestañas, marcadores, HTTPS estricto e integración NEXUS Search |
+| **NEXUS Search** | `search-backend/` | Python 3.11+ (stdlib + SQLite FTS5) | Cola de URLs, `robots.txt`, crawler HTML y búsqueda híbrida transparente |
+| **NEXUS AI Core** | `ai-core/` | Node.js 20+ (stdlib, sin claves en cliente) | Proxy/adaptadores (`local`, `gemini`, `openai_compatible`, `ollama`), sesiones opcionales y herramientas con confirmación |
+| **Web Oficial** | `website/` | Generador estático HTML/CSS/JS | Sitio oficial de 13 rutas para GitHub Pages, SEO, `sitemap.xml`, `404.html`, `/downloads/` en vivo y `/preview/` |
+| **API Compartida** | `shared-api/` | OpenAPI 3.1 + JSON | Contrato REST y catálogo verificado `android-images.json` |
+
+---
+
+## Workflows independientes de GitHub Actions
+
+- `.github/workflows/android-build.yml` — Pruebas, APK Debug/Release (con secretos opcionales) y `SHA256SUMS-android.txt`.
+- `.github/workflows/desktop-build.yml` — Pruebas y empaquetado Windows NSIS/Portable + `SHA256SUMS-desktop.txt`.
+- `.github/workflows/website-deploy.yml` — Compilación, validación de rutas/enlaces/SEO/secretos y despliegue automático a GitHub Pages.
+- `.github/workflows/unified-release.yml` — Release unificada por tag `v*` o manual, sin sobrescribir ni duplicar releases.
+- `.github/workflows/quality.yml` — Suite multiplataforma, validación JSON/YAML y escaneo de secretos.
+
+---
+
+## Verificación local
 
 ```bash
-./gradlew :app:testDebugUnitTest
-./gradlew :app:assembleDebug
+# Android
+./gradlew test :app:testDebugUnitTest :app:assembleDebug
+
+# AI Core, Desktop y Browser
+node --test ai-core/tests/ai-core.test.js desktop/tests/desktop.test.js browser/tests/browser.test.js
+
+# NEXUS Search
+python3 -m unittest discover -s search-backend/tests -t search-backend -v
+
+# Web Oficial
+cd website && npm test
 ```
 
-## Cómo establecerlo como launcher predeterminado
+## Documentación
 
-1. Instala el APK en tu teléfono, tablet o emulador Android.
-2. Abre **NEXUS Launcher**.
-3. Ve a **NEXUS Settings** (icono de engranaje en la esquina superior derecha).
-4. Pulsa **Establecer como launcher predeterminado** y selecciona **NEXUS Launcher** en el diálogo del sistema.
-
-## Cómo probar en un emulador Android
-
-1. Crea un emulador de teléfono (ej. Pixel 8) y otro de tablet (ej. Pixel Tablet) con API 34–36.
-2. Instala con: `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
-3. Pulsa el botón Inicio (Home) y elige **NEXUS Launcher → Siempre**.
-
-## Cómo publicar una nueva versión
-
-Consulta [`docs/RELEASES.md`](docs/RELEASES.md). Al subir una etiqueta `v*` (por ejemplo `v1.0.1`), GitHub Actions ejecuta `.github/workflows/release.yml`, verifica pruebas, compila el APK, genera `SHA256SUMS.txt` y publica la release.
-
----
+- [Instalación rápida (2.0)](docs/INSTALL.md) · [Instalación detallada](docs/INSTALLATION.md)
+- [Arquitectura](docs/ARCHITECTURE.md)
+- [NEXUS AI Core](docs/AI.md)
+- [Web Oficial / GitHub Pages](docs/WEBSITE.md)
+- [Seguridad](docs/SECURITY.md) · [Política raíz](SECURITY.md)
+- [Requisitos](docs/REQUIREMENTS.md) · [Guía de usuario](docs/USER_GUIDE.md) · [Solución de problemas](docs/TROUBLESHOOTING.md)
+- [Licencias de imágenes Android](docs/ANDROID_IMAGES_LICENSES.md) · [Desarrollo](docs/DEVELOPMENT.md) · [Compilación](docs/BUILD.md) · [Releases](docs/RELEASES.md)
 
 ## Licencia
 
-Distribuido bajo la licencia [MIT](LICENSE).
+Licencia [MIT](LICENSE) para el código propio de NEXUS.

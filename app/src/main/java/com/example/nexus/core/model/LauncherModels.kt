@@ -15,7 +15,29 @@ enum class AccentPreset(val label: String, val swatchHex: Long) {
     INDIGO("Índigo", 0xFF818CF8),
     AMBER("Ámbar", 0xFFFBBF24),
     CORAL("Coral", 0xFFFB7185),
-    VIOLET("Violeta", 0xFFA78BFA)
+    VIOLET("Violeta", 0xFFA78BFA),
+    ICE_MINT("Menta ártica", 0xFF2DD4BF),
+    SLATE_BLUE("Azul acero", 0xFF60A5FA)
+}
+
+enum class IconPackStyle(val label: String) {
+    SYSTEM("Sistema"),
+    NEXUS_MONO("Monocromo NEXUS"),
+    NEON_OUTLINE("Contorno neón"),
+    DARK_GLASS("Cristal oscuro")
+}
+
+enum class AnimationSpeed(val label: String, val durationScale: Float) {
+    FAST("Rápida", 0.6f),
+    NORMAL("Normal", 1.0f),
+    RELAXED("Suave", 1.4f),
+    DISABLED("Desactivada", 0.0f)
+}
+
+enum class UpdateChannel(val label: String, val apiKey: String) {
+    STABLE("Stable", "stable"),
+    BETA("Beta", "beta"),
+    DEVELOPMENT("Development", "development")
 }
 
 enum class IconShapePreset(val label: String) {
@@ -56,6 +78,7 @@ enum class GestureAction(val label: String) {
     OPEN_WALLPAPERS("Cambiar wallpaper"),
     OPEN_WIDGETS("Gestionar widgets"),
     EXPAND_NOTIFICATIONS("Panel de notificaciones"),
+    DESKTOP_MENU("Menú del escritorio"),
     NONE("Ninguna")
 }
 
@@ -108,7 +131,8 @@ enum class DesktopItemType {
     SHORTCUT_APPS,
     SHORTCUT_WALLPAPERS,
     SHORTCUT_UPDATER,
-    SHORTCUT_DESKTOP_MODE
+    SHORTCUT_DESKTOP_MODE,
+    SHORTCUT_ECOSYSTEM
 }
 
 @Immutable
@@ -206,7 +230,7 @@ data class LauncherSettings(
     val swipeUpAction: GestureAction = GestureAction.OPEN_DRAWER,
     val swipeDownAction: GestureAction = GestureAction.OPEN_SEARCH,
     val doubleTapAction: GestureAction = GestureAction.OPEN_SETTINGS,
-    val longPressAction: GestureAction = GestureAction.OPEN_WALLPAPERS,
+    val longPressAction: GestureAction = GestureAction.DESKTOP_MENU,
 
     // Rendimiento
     val reducedAnimations: Boolean = false,
@@ -225,8 +249,24 @@ data class LauncherSettings(
     val postponedUpdateVersion: String = "",
     val lastUpdateCheckEpochMs: Long = 0L,
     val autoCheckUpdates: Boolean = true,
+    val updateChannel: UpdateChannel = UpdateChannel.STABLE,
     val desktopPageCount: Int = 2,
-    val initialSeedDone: Boolean = false
+    val initialSeedDone: Boolean = false,
+
+    // Iconos y animaciones avanzadas
+    val iconPackStyle: IconPackStyle = IconPackStyle.SYSTEM,
+    val animationSpeed: AnimationSpeed = AnimationSpeed.NORMAL,
+
+    // Ecosistema, Navegador, Privacidad y Seguridad
+    val nexusSearchBaseUrl: String = "http://127.0.0.1:8787",
+    val nexusAiBaseUrl: String = "http://127.0.0.1:8790",
+    val aiSaveHistory: Boolean = true,
+    val nexusDesktopHost: String = "",
+    val browserHomeUrl: String = "https://www.android-x86.org/",
+    val browserHttpsOnly: Boolean = true,
+    val privacySaveSearchHistory: Boolean = true,
+    val securityBlockHttpLinks: Boolean = true,
+    val autoBackupReminder: Boolean = false
 )
 
 enum class AppScreen {
@@ -235,7 +275,9 @@ enum class AppScreen {
     APPS_MANAGER,
     WALLPAPER_MANAGER,
     UPDATE_CENTER,
-    DESKTOP_MODE_INFO
+    DESKTOP_MODE_INFO,
+    ECOSYSTEM,
+    AI_ASSISTANT
 }
 
 @Immutable

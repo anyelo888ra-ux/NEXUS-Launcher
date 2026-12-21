@@ -10,15 +10,18 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.nexus.core.model.AccentPreset
+import com.example.nexus.core.model.AnimationSpeed
 import com.example.nexus.core.model.ClockStyle
 import com.example.nexus.core.model.DockPosition
 import com.example.nexus.core.model.DockStyle
 import com.example.nexus.core.model.DrawerSortOrder
 import com.example.nexus.core.model.GestureAction
+import com.example.nexus.core.model.IconPackStyle
 import com.example.nexus.core.model.IconShapePreset
 import com.example.nexus.core.model.LauncherSettings
 import com.example.nexus.core.model.LayoutProfile
 import com.example.nexus.core.model.ThemeMode
+import com.example.nexus.core.model.UpdateChannel
 import com.example.nexus.core.model.WallpaperSourceType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -84,6 +87,18 @@ class SettingsStore(private val context: Context) {
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val DESKTOP_PAGE_COUNT = intPreferencesKey("desktop_page_count")
         val INITIAL_SEED_DONE = booleanPreferencesKey("initial_seed_done")
+        val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
+        val ICON_PACK_STYLE = stringPreferencesKey("icon_pack_style")
+        val ANIMATION_SPEED = stringPreferencesKey("animation_speed")
+        val NEXUS_SEARCH_URL = stringPreferencesKey("nexus_search_url")
+        val NEXUS_AI_URL = stringPreferencesKey("nexus_ai_url")
+        val AI_SAVE_HISTORY = booleanPreferencesKey("ai_save_history")
+        val NEXUS_DESKTOP_HOST = stringPreferencesKey("nexus_desktop_host")
+        val BROWSER_HOME_URL = stringPreferencesKey("browser_home_url")
+        val BROWSER_HTTPS_ONLY = booleanPreferencesKey("browser_https_only")
+        val PRIVACY_SAVE_SEARCH_HISTORY = booleanPreferencesKey("privacy_save_search_history")
+        val SECURITY_BLOCK_HTTP = booleanPreferencesKey("security_block_http")
+        val AUTO_BACKUP_REMINDER = booleanPreferencesKey("auto_backup_reminder")
     }
 
     val settingsFlow: Flow<LauncherSettings> = context.nexusSettingsDataStore.data
@@ -150,6 +165,18 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.AUTO_CHECK_UPDATES] = updated.autoCheckUpdates
             prefs[Keys.DESKTOP_PAGE_COUNT] = updated.desktopPageCount
             prefs[Keys.INITIAL_SEED_DONE] = updated.initialSeedDone
+            prefs[Keys.UPDATE_CHANNEL] = updated.updateChannel.name
+            prefs[Keys.ICON_PACK_STYLE] = updated.iconPackStyle.name
+            prefs[Keys.ANIMATION_SPEED] = updated.animationSpeed.name
+            prefs[Keys.NEXUS_SEARCH_URL] = updated.nexusSearchBaseUrl
+            prefs[Keys.NEXUS_AI_URL] = updated.nexusAiBaseUrl
+            prefs[Keys.AI_SAVE_HISTORY] = updated.aiSaveHistory
+            prefs[Keys.NEXUS_DESKTOP_HOST] = updated.nexusDesktopHost
+            prefs[Keys.BROWSER_HOME_URL] = updated.browserHomeUrl
+            prefs[Keys.BROWSER_HTTPS_ONLY] = updated.browserHttpsOnly
+            prefs[Keys.PRIVACY_SAVE_SEARCH_HISTORY] = updated.privacySaveSearchHistory
+            prefs[Keys.SECURITY_BLOCK_HTTP] = updated.securityBlockHttpLinks
+            prefs[Keys.AUTO_BACKUP_REMINDER] = updated.autoBackupReminder
         }
     }
 
@@ -195,7 +222,7 @@ class SettingsStore(private val context: Context) {
             swipeUpAction = safeEnum(prefs[Keys.SWIPE_UP_ACTION], GestureAction.OPEN_DRAWER),
             swipeDownAction = safeEnum(prefs[Keys.SWIPE_DOWN_ACTION], GestureAction.OPEN_SEARCH),
             doubleTapAction = safeEnum(prefs[Keys.DOUBLE_TAP_ACTION], GestureAction.OPEN_SETTINGS),
-            longPressAction = safeEnum(prefs[Keys.LONG_PRESS_ACTION], GestureAction.OPEN_WALLPAPERS),
+            longPressAction = safeEnum(prefs[Keys.LONG_PRESS_ACTION], GestureAction.DESKTOP_MENU),
             reducedAnimations = prefs[Keys.REDUCED_ANIMATIONS] ?: false,
             lightweightMode = prefs[Keys.LIGHTWEIGHT_MODE] ?: false,
             lowMemoryIcons = prefs[Keys.LOW_MEMORY_ICONS] ?: false,
@@ -209,7 +236,19 @@ class SettingsStore(private val context: Context) {
             lastUpdateCheckEpochMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             desktopPageCount = prefs[Keys.DESKTOP_PAGE_COUNT] ?: 2,
-            initialSeedDone = prefs[Keys.INITIAL_SEED_DONE] ?: false
+            initialSeedDone = prefs[Keys.INITIAL_SEED_DONE] ?: false,
+            updateChannel = safeEnum(prefs[Keys.UPDATE_CHANNEL], UpdateChannel.STABLE),
+            iconPackStyle = safeEnum(prefs[Keys.ICON_PACK_STYLE], IconPackStyle.SYSTEM),
+            animationSpeed = safeEnum(prefs[Keys.ANIMATION_SPEED], AnimationSpeed.NORMAL),
+            nexusSearchBaseUrl = prefs[Keys.NEXUS_SEARCH_URL] ?: "http://127.0.0.1:8787",
+            nexusAiBaseUrl = prefs[Keys.NEXUS_AI_URL] ?: "http://127.0.0.1:8790",
+            aiSaveHistory = prefs[Keys.AI_SAVE_HISTORY] ?: true,
+            nexusDesktopHost = prefs[Keys.NEXUS_DESKTOP_HOST] ?: "",
+            browserHomeUrl = prefs[Keys.BROWSER_HOME_URL] ?: "https://www.android-x86.org/",
+            browserHttpsOnly = prefs[Keys.BROWSER_HTTPS_ONLY] ?: true,
+            privacySaveSearchHistory = prefs[Keys.PRIVACY_SAVE_SEARCH_HISTORY] ?: true,
+            securityBlockHttpLinks = prefs[Keys.SECURITY_BLOCK_HTTP] ?: true,
+            autoBackupReminder = prefs[Keys.AUTO_BACKUP_REMINDER] ?: false
         )
     }
 

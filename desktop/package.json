@@ -1,0 +1,43 @@
+{
+  "name": "nexus-desktop",
+  "version": "1.0.0",
+  "description": "NEXUS Desktop — Administrador oficial para Windows 10/11 de máquinas virtuales Android (Android-x86 / Bliss OS vía QEMU).",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.js",
+    "dist:win": "electron-builder --win nsis portable"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "ai.nexus.desktop",
+    "productName": "NEXUS Desktop",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../shared-api/android-images.json",
+        "to": "android-images.json"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

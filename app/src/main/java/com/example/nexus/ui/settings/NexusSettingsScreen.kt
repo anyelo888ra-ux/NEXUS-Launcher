@@ -1,7 +1,18 @@
 package com.example.nexus.ui.settings
 
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
 import android.os.Build
+import android.os.Environment
+import android.os.StatFs
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,18 +37,25 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.DisplaySettings
 import androidx.compose.material.icons.rounded.Dock
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,6 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -63,20 +82,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.nexus.core.model.AccentPreset
+import com.example.nexus.core.model.AnimationSpeed
 import com.example.nexus.core.model.AppScreen
 import com.example.nexus.core.model.ClockStyle
 import com.example.nexus.core.model.DockPosition
 import com.example.nexus.core.model.DockStyle
 import com.example.nexus.core.model.DrawerSortOrder
 import com.example.nexus.core.model.GestureAction
+import com.example.nexus.core.model.IconPackStyle
 import com.example.nexus.core.model.IconShapePreset
 import com.example.nexus.core.model.LauncherSettings
 import com.example.nexus.core.model.LayoutProfile
 import com.example.nexus.core.model.ThemeMode
+import com.example.nexus.core.model.UpdateChannel
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,11 +112,80 @@ fun NexusSettingsScreen(
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit,
     onRequestDefaultLauncher: () -> Unit,
     onNavigate: (AppScreen) -> Unit,
+    onExportSettingsJson: () -> String = { "{}" },
+    onImportSettingsJson: (String) -> Unit = {},
     onResetAll: () -> Unit
 ) {
     BackHandler { onBack() }
 
+    val context = LocalContext.current
     var showResetConfirm by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(onExportSettingsJson().toByteArray(Charsets.UTF_8))
+                }
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val raw = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (!raw.isNullOrBlank()) {
+                onImportSettingsJson(raw)
+            }
+        }
+    }
+
+    val storageSummary = remember {
+        val stat = runCatching { StatFs(Environment.getDataDirectory().path) }.getOrNull()
+        if (stat != null) {
+            val total = stat.totalBytes / (1024.0 * 1024.0 * 1024.0)
+            val free = stat.availableBytes / (1024.0 * 1024.0 * 1024.0)
+            "${String.format(Locale.US, "%.1f", free)} GB libres de ${String.format(Locale.US, "%.1f", total)} GB"
+        } else "No disponible"
+    }
+
+    val ramSummary = remember {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(info)
+        if (info.totalMem > 0L) {
+            val freeMb = info.availMem / (1024L * 1024L)
+            val totalMb = info.totalMem / (1024L * 1024L)
+            "$freeMb MB libres / $totalMb MB totales"
+        } else "No disponible"
+    }
+
+    val batterySummary = remember {
+        val b = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = b?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val pct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
+        val tempC = (b?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0
+        if (pct >= 0) "$pct% · ${String.format(Locale.US, "%.1f", tempC)} °C" else "No disponible"
+    }
+
+    val networkSummary = remember {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        when {
+            caps == null -> "Sin conexión"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi activo"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Datos móviles activos"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet activo"
+            else -> "Conectado"
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -206,6 +299,10 @@ fun NexusSettingsScreen(
                     EnumChipRow(IconShapePreset.entries, settings.iconShape, { it.label }) { shape ->
                         onUpdateSettings { it.copy(iconShape = shape) }
                     }
+                    Text("Pack de iconos", style = MaterialTheme.typography.labelLarge)
+                    EnumChipRow(IconPackStyle.entries, settings.iconPackStyle, { it.label }) { pack ->
+                        onUpdateSettings { it.copy(iconPackStyle = pack) }
+                    }
                     Text("Estilo de reloj", style = MaterialTheme.typography.labelLarge)
                     EnumChipRow(ClockStyle.entries, settings.clockStyle, { it.label }) { style ->
                         onUpdateSettings { it.copy(clockStyle = style) }
@@ -305,10 +402,17 @@ fun NexusSettingsScreen(
                     GestureSelector("Doble toque en escritorio", settings.doubleTapAction) { act ->
                         onUpdateSettings { it.copy(doubleTapAction = act) }
                     }
+                    GestureSelector("Pulsación larga en escritorio", settings.longPressAction) { act ->
+                        onUpdateSettings { it.copy(longPressAction = act) }
+                    }
                 }
 
                 // 6. Rendimiento
                 SettingsSection("Rendimiento", Icons.Rounded.Speed) {
+                    Text("Velocidad de animaciones", style = MaterialTheme.typography.labelLarge)
+                    EnumChipRow(AnimationSpeed.entries, settings.animationSpeed, { it.label }) { spd ->
+                        onUpdateSettings { it.copy(animationSpeed = spd, reducedAnimations = spd == AnimationSpeed.DISABLED) }
+                    }
                     ToggleRow("Animaciones reducidas", settings.reducedAnimations) { v ->
                         onUpdateSettings { it.copy(reducedAnimations = v) }
                     }
@@ -320,27 +424,119 @@ fun NexusSettingsScreen(
                     }
                 }
 
-                // 7. Sistema
-                SettingsSection("Sistema", Icons.Rounded.Info) {
-                    LinkRow(Icons.Rounded.SystemUpdate, "NEXUS Update Center", "Versión v${BuildConfig.VERSION_NAME} · GitHub Releases") {
-                        onNavigate(AppScreen.UPDATE_CENTER)
+                // 7. Almacenamiento
+                SettingsSection("Almacenamiento", Icons.Rounded.Storage) {
+                    Text("Espacio del dispositivo: $storageSummary", style = MaterialTheme.typography.bodyMedium)
+                    Text("Memoria RAM: $ramSummary", style = MaterialTheme.typography.bodyMedium)
+                    Text("Batería actual: $batterySummary", style = MaterialTheme.typography.bodyMedium)
+                }
+
+                // 8. Red
+                SettingsSection("Red", Icons.Rounded.Wifi) {
+                    Text("Estado de red: $networkSummary", style = MaterialTheme.typography.bodyMedium)
+                    OutlinedTextField(
+                        value = settings.nexusSearchBaseUrl,
+                        onValueChange = { url -> onUpdateSettings { it.copy(nexusSearchBaseUrl = url) } },
+                        label = { Text("Endpoint NEXUS Search Backend") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = settings.nexusDesktopHost,
+                        onValueChange = { host -> onUpdateSettings { it.copy(nexusDesktopHost = host) } },
+                        label = { Text("Host NEXUS Desktop (opcional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // 9. Privacidad
+                SettingsSection("Privacidad", Icons.Rounded.Lock) {
+                    ToggleRow("Guardar historial local en NEXUS Search", settings.privacySaveSearchHistory) { v ->
+                        onUpdateSettings { it.copy(privacySaveSearchHistory = v) }
                     }
-                    LinkRow(Icons.Rounded.DesktopWindows, "NEXUS Desktop Mode (Futuro)", "Diagnóstico de ventanas libres y hoja de ruta NEXUS OS") {
-                        onNavigate(AppScreen.DESKTOP_MODE_INFO)
+                    ToggleRow("Solo HTTPS en NEXUS Browser", settings.browserHttpsOnly) { v ->
+                        onUpdateSettings { it.copy(browserHttpsOnly = v) }
+                    }
+                }
+
+                // 10. Seguridad
+                SettingsSection("Seguridad", Icons.Rounded.Security) {
+                    ToggleRow("Bloquear enlaces HTTP externos inseguros", settings.securityBlockHttpLinks) { v ->
+                        onUpdateSettings { it.copy(securityBlockHttpLinks = v) }
+                    }
+                    Text(
+                        text = "NEXUS verifica la integridad de APKs mediante SHA-256 cuando está publicado y nunca ejecuta instalaciones silenciosas.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // 11. Actualizaciones e Integraciones
+                SettingsSection("Actualizaciones", Icons.Rounded.SystemUpdate) {
+                    Text("Canal de lanzamiento", style = MaterialTheme.typography.labelLarge)
+                    EnumChipRow(UpdateChannel.entries, settings.updateChannel, { it.label }) { ch ->
+                        onUpdateSettings { it.copy(updateChannel = ch) }
                     }
                     ToggleRow("Comprobar actualizaciones automáticamente", settings.autoCheckUpdates) { v ->
                         onUpdateSettings { it.copy(autoCheckUpdates = v) }
                     }
+                    LinkRow(Icons.Rounded.SystemUpdate, "NEXUS Update Center", "Versión v${BuildConfig.VERSION_NAME} · ${settings.updateChannel.label}") {
+                        onNavigate(AppScreen.UPDATE_CENTER)
+                    }
+                }
+
+                SettingsSection("Integraciones", Icons.Rounded.Hub) {
+                    LinkRow(Icons.Rounded.AutoAwesome, "NEXUS AI Core", "Asistente local y adaptador seguro sin claves en cliente") {
+                        onNavigate(AppScreen.AI_ASSISTANT)
+                    }
+                    OutlinedTextField(
+                        value = settings.nexusAiBaseUrl,
+                        onValueChange = { url -> onUpdateSettings { it.copy(nexusAiBaseUrl = url) } },
+                        label = { Text("URL servidor NEXUS AI Core") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LinkRow(Icons.Rounded.Hub, "NEXUS Ecosystem", "Desktop, Android virtual, NEXUS Search y Browser") {
+                        onNavigate(AppScreen.ECOSYSTEM)
+                    }
+                    LinkRow(Icons.Rounded.DesktopWindows, "NEXUS Desktop Mode (Diagnóstico)", "Capacidades de ventanas libres y hoja de ruta NEXUS OS") {
+                        onNavigate(AppScreen.DESKTOP_MODE_INFO)
+                    }
+                }
+
+                // 12. Información del dispositivo y Opciones avanzadas
+                SettingsSection("Información del dispositivo", Icons.Rounded.Info) {
                     Text(
                         text = "Dispositivo: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "Paquete: ${BuildConfig.APPLICATION_ID}",
+                        text = "Paquete: ${BuildConfig.APPLICATION_ID} · v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                SettingsSection("Opciones avanzadas", Icons.Rounded.Tune) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { exportLauncher.launch("nexus-launcher-backup.json") },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Exportar JSON")
+                        }
+                        OutlinedButton(
+                            onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Importar JSON")
+                        }
+                    }
+                    ToggleRow("Recordatorio de copia de seguridad", settings.autoBackupReminder) { v ->
+                        onUpdateSettings { it.copy(autoBackupReminder = v) }
+                    }
                     OutlinedButton(
                         onClick = { showResetConfirm = true },
                         modifier = Modifier.fillMaxWidth()

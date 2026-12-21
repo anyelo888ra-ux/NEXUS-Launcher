@@ -190,7 +190,13 @@ class LauncherRepository(
         settingsStore.update { it.copy(initialSeedDone = true) }
     }
 
-    suspend fun addAppToHome(app: InstalledApp, page: Int, isInDock: Boolean = false) {
+    suspend fun addAppToHome(app: InstalledApp, page: Int, isInDock: Boolean = false): Boolean {
+        val existing = dao.getAllDesktopItems().any {
+            it.type == DesktopItemType.APP.name &&
+                it.packageName == app.packageName &&
+                it.isInDock == isInDock
+        }
+        if (existing) return false
         dao.insertDesktopItem(
             DesktopItemEntity(
                 page = page,
@@ -202,6 +208,7 @@ class LauncherRepository(
                 isInDock = isInDock
             )
         )
+        return true
     }
 
     suspend fun removeDesktopItem(itemId: Long) {
@@ -256,6 +263,25 @@ class LauncherRepository(
         val current = dao.getFolderById(folderId) ?: return
         val clean = newName.trim().ifEmpty { "Carpeta" }
         dao.updateFolder(current.copy(name = clean))
+        dao.updateDesktopItemLabelByFolder(folderId, clean)
+    }
+
+    suspend fun pruneUninstalledPackages(installedPackages: Set<String>) {
+        if (installedPackages.isEmpty()) return
+        val desktopRows = dao.getAllDesktopItems()
+        desktopRows
+            .filter { it.type == DesktopItemType.APP.name && !it.packageName.isNullOrBlank() }
+            .filter { it.packageName !in installedPackages }
+            .forEach { dao.deleteDesktopItem(it.id) }
+
+        val folders = dao.getAllFolders()
+        folders.forEach { folder ->
+            val currentPkgs = folder.packagesCsv.split(",").filter { it.isNotBlank() }
+            val filteredPkgs = currentPkgs.filter { it in installedPackages }
+            if (filteredPkgs.size != currentPkgs.size) {
+                dao.updateFolder(folder.copy(packagesCsv = filteredPkgs.joinToString(",")))
+            }
+        }
     }
 
     suspend fun deleteFolder(folderId: Long) {

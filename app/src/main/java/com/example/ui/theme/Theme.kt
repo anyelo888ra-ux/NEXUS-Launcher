@@ -32,6 +32,8 @@ fun accentPair(preset: AccentPreset, darkTheme: Boolean): Pair<Color, Color> = w
     AccentPreset.AMBER -> if (darkTheme) NexusAmber to NexusCoral else NexusAmberDark to NexusCoralDark
     AccentPreset.CORAL -> if (darkTheme) NexusCoral to NexusAmber else NexusCoralDark to NexusAmberDark
     AccentPreset.VIOLET -> if (darkTheme) NexusViolet to NexusIndigo else NexusVioletDark to NexusIndigoDark
+    AccentPreset.ICE_MINT -> if (darkTheme) NexusTeal to NexusEmerald else NexusTealDark to NexusEmeraldDark
+    AccentPreset.SLATE_BLUE -> if (darkTheme) Color(0xFF60A5FA) to NexusIndigo else Color(0xFF2563EB) to NexusIndigoDark
 }
 
 @Composable

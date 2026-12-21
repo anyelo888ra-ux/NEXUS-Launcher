@@ -1,0 +1,73 @@
+name: NEXUS Desktop CI
+
+on:
+  pull_request:
+    branches: [ main, develop ]
+    paths:
+      - 'desktop/**'
+      - 'shared-api/**'
+      - '.github/workflows/desktop-ci.yml'
+  push:
+    branches: [ main ]
+    tags: [ 'desktop-v*', 'v*' ]
+    paths:
+      - 'desktop/**'
+      - 'shared-api/**'
+      - '.github/workflows/desktop-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-desktop:
+    name: Test NEXUS Desktop Core (Node 22)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run unit tests
+        run: node --test desktop/tests/desktop.test.js
+
+  package-windows:
+    name: Package Windows Installer (NSIS & Portable)
+    needs: test-desktop
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Electron dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Build Windows executables
+        working-directory: desktop
+        run: npm run dist:win
+
+      - name: Upload Windows installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-desktop-windows
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.blockmap
+          retention-days: 14

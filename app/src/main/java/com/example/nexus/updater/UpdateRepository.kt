@@ -2,6 +2,7 @@ package com.example.nexus.updater
 
 import android.content.Context
 import com.example.nexus.apps.ApkInstallerHelper
+import com.example.nexus.core.model.UpdateChannel
 import com.example.nexus.core.model.UpdateCheckState
 import com.example.nexus.core.model.UpdateReleaseInfo
 import com.squareup.moshi.Moshi
@@ -47,6 +48,33 @@ object SemVerComparator {
         val regex = Regex("""\b([a-fA-F0-9]{64})\b""")
         return regex.find(releaseBody)?.groupValues?.getOrNull(1)?.lowercase()
     }
+
+    private val allowedDownloadHosts = setOf(
+        "github.com",
+        "objects.githubusercontent.com",
+        "github-releases.githubusercontent.com",
+        "release-assets.githubusercontent.com"
+    )
+
+    fun isTrustedDownloadUrl(rawUrl: String): Boolean {
+        return runCatching {
+            val uri = java.net.URI(rawUrl.trim())
+            uri.scheme?.equals("https", ignoreCase = true) == true &&
+                uri.host?.lowercase() in allowedDownloadHosts
+        }.getOrDefault(false)
+    }
+
+    fun selectReleaseForChannel(releases: List<GitHubReleaseDto>, channel: UpdateChannel): GitHubReleaseDto? {
+        return releases.firstOrNull { release ->
+            if (release.draft) return@firstOrNull false
+            val tag = release.tagName.lowercase()
+            when (channel) {
+                UpdateChannel.STABLE -> !release.prerelease && !tag.contains("alpha") && !tag.contains("beta") && !tag.contains("dev") && !tag.contains("rc")
+                UpdateChannel.BETA -> !tag.contains("alpha") && !tag.contains("dev") && (release.prerelease || tag.contains("beta") || tag.contains("rc"))
+                UpdateChannel.DEVELOPMENT -> true
+            }
+        }
+    }
 }
 
 class UpdateRepository(private val context: Context) {
@@ -67,12 +95,26 @@ class UpdateRepository(private val context: Context) {
         .build()
         .create(GitHubReleasesApi::class.java)
 
+    @Volatile
+    private var activeCall: okhttp3.Call? = null
+
+    fun cancelActiveDownload() {
+        activeCall?.cancel()
+        activeCall = null
+    }
+
     suspend fun checkLatestRelease(
         currentVersion: String,
-        postponedVersion: String
+        postponedVersion: String,
+        channel: UpdateChannel = UpdateChannel.STABLE
     ): UpdateCheckState = withContext(Dispatchers.IO) {
         try {
-            val dto = api.getLatestRelease()
+            val dto = if (channel == UpdateChannel.STABLE) {
+                api.getLatestRelease()
+            } else {
+                SemVerComparator.selectReleaseForChannel(api.getReleases(), channel)
+                    ?: return@withContext UpdateCheckState.UpToDate(currentVersion, System.currentTimeMillis())
+            }
             val apkAsset = dto.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
             val releaseInfo = UpdateReleaseInfo(
                 tagName = dto.tagName,
@@ -113,12 +155,22 @@ class UpdateRepository(private val context: Context) {
             emit(UpdateCheckState.Error("Esta versión aún no incluye un archivo APK adjunto."))
             return@flow
         }
+        if (!SemVerComparator.isTrustedDownloadUrl(url)) {
+            emit(UpdateCheckState.Error("El enlace de descarga no pertenece a GitHub Releases (HTTPS) y fue bloqueado por seguridad."))
+            return@flow
+        }
 
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        updatesDir.listFiles()?.forEach { if (it.isFile) it.delete() }
         val safeFileName = (release.apkFileName ?: "nexus-launcher-${release.versionName}.apk")
             .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .trimStart('.')
+            .ifBlank { "nexus-launcher-update.apk" }
         val targetFile = File(updatesDir, safeFileName)
-        if (targetFile.exists()) targetFile.delete()
+        if (!targetFile.canonicalPath.startsWith(updatesDir.canonicalPath + File.separator)) {
+            emit(UpdateCheckState.Error("Nombre de archivo de actualización no válido."))
+            return@flow
+        }
 
         emit(UpdateCheckState.Downloading(release, 0, 0L))
 
@@ -127,14 +179,28 @@ class UpdateRepository(private val context: Context) {
             .header("User-Agent", "NEXUS-Launcher-Android")
             .build()
 
-        val response = runCatching { okHttpClient.newCall(request).execute() }.getOrElse {
-            emit(UpdateCheckState.Error("Fallo al descargar el APK: ${it.localizedMessage ?: "error de red"}"))
+        val call = okHttpClient.newCall(request)
+        activeCall = call
+        val response = runCatching { call.execute() }.getOrElse {
+            activeCall = null
+            targetFile.delete()
+            if (call.isCanceled()) {
+                emit(UpdateCheckState.Idle)
+            } else {
+                emit(UpdateCheckState.Error("Fallo al descargar el APK: ${it.localizedMessage ?: "error de red"}"))
+            }
             return@flow
         }
 
-        response.use { res ->
+        var exceededLimit = false
+        try {
+            response.use { res ->
             if (!res.isSuccessful) {
                 emit(UpdateCheckState.Error("Descarga rechazada por el servidor (HTTP ${res.code})."))
+                return@flow
+            }
+            if (!res.request.url.isHttps) {
+                emit(UpdateCheckState.Error("La redirección de descarga no usa HTTPS y fue cancelada por seguridad."))
                 return@flow
             }
             val body = res.body ?: run {
@@ -150,8 +216,12 @@ class UpdateRepository(private val context: Context) {
                     val buffer = ByteArray(16 * 1024)
                     var read = input.read(buffer)
                     while (read >= 0) {
-                        output.write(buffer, 0, read)
                         downloaded += read
+                        if (downloaded > ApkInstallerHelper.MAX_APK_BYTES) {
+                            exceededLimit = true
+                            break
+                        }
+                        output.write(buffer, 0, read)
                         if (total > 0) {
                             val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
                             if (pct != lastPercent) {
@@ -163,6 +233,15 @@ class UpdateRepository(private val context: Context) {
                     }
                 }
             }
+            }
+        } finally {
+            activeCall = null
+        }
+
+        if (exceededLimit) {
+            targetFile.delete()
+            emit(UpdateCheckState.Error("El archivo excede el tamaño máximo permitido (200 MB)."))
+            return@flow
         }
 
         val inspection = ApkInstallerHelper.inspectApk(context, targetFile)
@@ -172,11 +251,17 @@ class UpdateRepository(private val context: Context) {
             return@flow
         }
 
+        if (inspection.packageName != context.packageName) {
+            targetFile.delete()
+            emit(UpdateCheckState.Error("El paquete descargado (${inspection.packageName}) no coincide con NEXUS Launcher (${context.packageName})."))
+            return@flow
+        }
+
         val expected = release.expectedSha256
         val hashVerified = if (!expected.isNullOrBlank()) {
             inspection.sha256.equals(expected, ignoreCase = true)
         } else {
-            true // No hash published in release body; still verified as valid APK archive
+            false
         }
 
         if (!expected.isNullOrBlank() && !hashVerified) {

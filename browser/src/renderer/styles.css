@@ -1,0 +1,26 @@
+:root { --bg: #090d16; --bar: #11192a; --card: #162136; --line: #283854; --fg: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8; }
+body.light { --bg: #f4f7fb; --bar: #e8eef6; --card: #fff; --line: #cbd5e1; --fg: #0f172a; --muted: #475569; --accent: #0284c7; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--fg); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.chrome { background: var(--bar); border-bottom: 1px solid var(--line); padding: 6px 10px 8px; }
+.tab-bar { display: flex; gap: 6px; align-items: center; overflow-x: auto; margin-bottom: 6px; }
+.tab { display: flex; align-items: center; gap: 8px; background: transparent; color: var(--muted); border: 1px solid transparent; padding: 6px 12px; border-radius: 10px; cursor: pointer; max-width: 220px; white-space: nowrap; }
+.tab.active { background: var(--card); color: var(--fg); border-color: var(--line); }
+.nav-bar { display: flex; gap: 6px; align-items: center; }
+.nav-bar button { background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; min-width: 34px; height: 34px; cursor: pointer; }
+#omniForm { flex: 1; display: flex; }
+#omnibox { width: 100%; height: 34px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); padding: 0 14px; outline: none; }
+.bookmark-bar { display: flex; gap: 8px; padding-top: 6px; overflow-x: auto; }
+.bookmark-bar button { background: transparent; border: none; color: var(--muted); font-size: .8rem; cursor: pointer; padding: 3px 8px; border-radius: 6px; }
+.bookmark-bar button:hover { background: var(--card); color: var(--fg); }
+.security-banner { background: rgba(251,191,36,.15); color: #fde68a; border: 1px solid rgba(251,191,36,.4); border-radius: 8px; padding: 6px 10px; margin-top: 6px; font-size: .8rem; }
+.hidden { display: none !important; }
+.viewport { flex: 1; position: relative; }
+webview { width: 100%; height: 100%; border: none; }
+.newtab { max-width: 720px; margin: 72px auto; padding: 0 20px; text-align: center; }
+.newtab h1 { font-size: 2.4rem; margin-bottom: 8px; }
+.newtab p { color: var(--muted); }
+.shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-top: 28px; }
+.shortcut { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; cursor: pointer; color: var(--fg); }
+.side-panel { position: fixed; right: 0; top: 96px; bottom: 0; width: 340px; background: var(--bar); border-left: 1px solid var(--line); padding: 16px; overflow-y: auto; }
+.panel-item { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: .84rem; }

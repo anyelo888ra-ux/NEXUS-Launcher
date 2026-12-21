@@ -4,6 +4,8 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Environment
 import android.os.StatFs
@@ -39,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -153,6 +156,8 @@ private data class DeviceTelemetry(
     val ramUsedPercent: Float,
     val ramLabel: String,
     val batteryPercent: Int,
+    val isCharging: Boolean,
+    val networkLabel: String,
     val storageUsedPercent: Float,
     val storageLabel: String
 )
@@ -168,7 +173,19 @@ private fun readDeviceTelemetry(context: Context): DeviceTelemetry {
     val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
     val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+    val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+    val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
     val batteryPct = if (level >= 0 && scale > 0) (level * 100) / scale else 100
+
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+    val networkLabel = when {
+        caps == null -> "Sin red"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Móvil"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+        else -> "Conectado"
+    }
 
     val stat = runCatching { StatFs(Environment.getDataDirectory().path) }.getOrNull()
     val totalStorageGb = if (stat != null) stat.totalBytes / (1024.0 * 1024.0 * 1024.0) else 64.0
@@ -180,6 +197,8 @@ private fun readDeviceTelemetry(context: Context): DeviceTelemetry {
         ramUsedPercent = ramPct,
         ramLabel = "${String.format(Locale.US, "%.1f", usedRamMb / 1024.0)}/${String.format(Locale.US, "%.1f", totalRamMb / 1024.0)} GB",
         batteryPercent = batteryPct,
+        isCharging = isCharging,
+        networkLabel = networkLabel,
         storageUsedPercent = storagePct,
         storageLabel = "${usedStorageGb.toInt()}/${totalStorageGb.toInt()} GB"
     )
@@ -189,6 +208,9 @@ private fun readDeviceTelemetry(context: Context): DeviceTelemetry {
 fun NexusBuiltInWidgetCard(
     type: NexusBuiltInWidgetType,
     surfaceAlpha: Float,
+    use24Hour: Boolean = true,
+    showDate: Boolean = true,
+    lightweightMode: Boolean = false,
     onOpenApps: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenWallpapers: () -> Unit,
@@ -205,7 +227,14 @@ fun NexusBuiltInWidgetCard(
     ) {
         when (type) {
             NexusBuiltInWidgetType.DEVICE_PULSE -> {
-                val telemetry = remember { readDeviceTelemetry(context) }
+                var telemetry by remember { mutableStateOf(readDeviceTelemetry(context)) }
+                LaunchedEffect(lightweightMode) {
+                    val intervalMs = if (lightweightMode) 60_000L else 20_000L
+                    while (true) {
+                        delay(intervalMs)
+                        telemetry = readDeviceTelemetry(context)
+                    }
+                }
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(16.dp)
@@ -229,7 +258,7 @@ fun NexusBuiltInWidgetCard(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "${telemetry.batteryPercent}%",
+                                text = "${telemetry.batteryPercent}%" + (if (telemetry.isCharging) " ⚡" else "") + " · ${telemetry.networkLabel}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -263,8 +292,8 @@ fun NexusBuiltInWidgetCard(
                 Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     NexusClockHeader(
                         style = ClockStyle.COMPACT_ROW,
-                        use24Hour = true,
-                        showDate = true,
+                        use24Hour = use24Hour,
+                        showDate = showDate,
                         onClockClick = onOpenSettings
                     )
                 }

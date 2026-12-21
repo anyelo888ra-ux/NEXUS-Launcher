@@ -31,4 +31,10 @@ interface GitHubReleasesApi {
         @Header("Accept") accept: String = "application/vnd.github+json",
         @Header("User-Agent") userAgent: String = "NEXUS-Launcher-Android"
     ): GitHubReleaseDto
+
+    @GET("repos/anyelo888ra-ux/NEXUS-Launcher/releases")
+    suspend fun getReleases(
+        @Header("Accept") accept: String = "application/vnd.github+json",
+        @Header("User-Agent") userAgent: String = "NEXUS-Launcher-Android"
+    ): List<GitHubReleaseDto>
 }

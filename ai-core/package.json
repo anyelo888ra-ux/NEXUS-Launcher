@@ -1,0 +1,14 @@
+{
+  "name": "nexus-ai-core",
+  "version": "2.0.0",
+  "description": "NEXUS AI Core — Backend seguro y modular de adaptadores de IA para Launcher, Desktop, Browser y NEXUS OS.",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/ai-core.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {}
+}

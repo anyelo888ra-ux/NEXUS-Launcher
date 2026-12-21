@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -45,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.nexus.core.model.UpdateChannel
 import com.example.nexus.core.model.UpdateCheckState
 import com.example.nexus.core.model.UpdateReleaseInfo
 import java.text.SimpleDateFormat
@@ -56,9 +58,12 @@ import java.util.Locale
 fun UpdateCenterScreen(
     updateState: UpdateCheckState,
     lastCheckEpochMs: Long,
+    currentChannel: UpdateChannel = UpdateChannel.STABLE,
+    onChangeChannel: (UpdateChannel) -> Unit = {},
     onBack: () -> Unit,
     onCheckNow: () -> Unit,
     onDownload: (UpdateReleaseInfo) -> Unit,
+    onCancelDownload: () -> Unit = {},
     onInstallApk: (String) -> Unit,
     onPostpone: (String) -> Unit,
     onOpenGitHub: (String) -> Unit
@@ -140,6 +145,20 @@ fun UpdateCenterScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+
+                // Channel selector (Stable / Beta / Development)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    UpdateChannel.entries.forEach { ch ->
+                        FilterChip(
+                            selected = currentChannel == ch,
+                            onClick = { onChangeChannel(ch) },
+                            label = { Text(ch.label) }
+                        )
                     }
                 }
 
@@ -260,6 +279,12 @@ fun UpdateCenterScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                OutlinedButton(
+                                    onClick = onCancelDownload,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Cancelar descarga")
+                                }
                             }
                         }
                     }
@@ -276,9 +301,16 @@ fun UpdateCenterScreen(
                                 modifier = Modifier.padding(20.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Icon(
+                                        imageVector = if (updateState.hashVerified) Icons.Rounded.VerifiedUser else Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = if (updateState.hashVerified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
+                                    )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("APK verificado y listo", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        text = if (updateState.hashVerified) "APK verificado con SHA-256" else "APK válido (sin hash publicado)",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
                                 }
                                 Text("Paquete: ${updateState.verifiedPackageName}", style = MaterialTheme.typography.labelSmall)
                                 Text("Versión: v${updateState.verifiedVersionName}", style = MaterialTheme.typography.labelSmall)

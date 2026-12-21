@@ -1,5 +1,11 @@
 package com.example
 
+import com.example.nexus.ai.NexusAiClient
+import com.example.nexus.core.model.AppScreen
+import com.example.nexus.core.model.LauncherSettings
+import com.example.nexus.core.model.ThemeMode
+import com.example.nexus.core.model.UpdateChannel
+import com.example.nexus.updater.GitHubReleaseDto
 import com.example.nexus.updater.SemVerComparator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,5 +36,89 @@ class NexusUnitTest {
         val body = "Release v1.0.1\nSHA-256: $sampleHash  NEXUS-Launcher-v1.0.1.apk"
         assertEquals(sampleHash, SemVerComparator.extractSha256(body))
         assertNull(SemVerComparator.extractSha256("Sin hash disponible"))
+    }
+
+    @Test
+    fun `semver comparison handles multi-digit segments and empty inputs`() {
+        assertTrue(SemVerComparator.isNewer("1.2.0", "1.10.0"))
+        assertFalse(SemVerComparator.isNewer("1.10.0", "1.2.0"))
+        assertTrue(SemVerComparator.isNewer("", "0.0.1"))
+        assertFalse(SemVerComparator.isNewer("", ""))
+        assertFalse(SemVerComparator.isNewer("v1.0.0", "1.0"))
+        assertTrue(SemVerComparator.isNewer("1.0", "v1.0.0.1"))
+    }
+
+    @Test
+    fun `isTrustedDownloadUrl allows only https GitHub release hosts`() {
+        assertTrue(
+            SemVerComparator.isTrustedDownloadUrl(
+                "https://github.com/anyelo888ra-ux/NEXUS-Launcher/releases/download/v1.0.1/app.apk"
+            )
+        )
+        assertTrue(
+            SemVerComparator.isTrustedDownloadUrl(
+                "https://objects.githubusercontent.com/github-production-release-asset/12345"
+            )
+        )
+        assertTrue(
+            SemVerComparator.isTrustedDownloadUrl(
+                "https://release-assets.githubusercontent.com/asset.apk"
+            )
+        )
+        assertTrue(
+            SemVerComparator.isTrustedDownloadUrl(
+                "https://github-releases.githubusercontent.com/asset.apk"
+            )
+        )
+        assertFalse(
+            SemVerComparator.isTrustedDownloadUrl(
+                "http://github.com/anyelo888ra-ux/NEXUS-Launcher/releases/download/v1.0.1/app.apk"
+            )
+        )
+        assertFalse(SemVerComparator.isTrustedDownloadUrl("https://evil.example.com/app.apk"))
+        assertFalse(SemVerComparator.isTrustedDownloadUrl("https://github.com.evil.example/app.apk"))
+        assertFalse(SemVerComparator.isTrustedDownloadUrl("file:///sdcard/app.apk"))
+        assertFalse(SemVerComparator.isTrustedDownloadUrl("not a valid url"))
+    }
+
+    @Test
+    fun `selectReleaseForChannel respects stable beta development and skips drafts`() {
+        val releases = listOf(
+            GitHubReleaseDto(tagName = "v3.0.0-dev.1", draft = true, prerelease = true),
+            GitHubReleaseDto(tagName = "v2.1.0-alpha.1", prerelease = true),
+            GitHubReleaseDto(tagName = "v2.0.0-beta.2", prerelease = true),
+            GitHubReleaseDto(tagName = "v1.5.0-rc.1", prerelease = false),
+            GitHubReleaseDto(tagName = "v1.4.0", prerelease = false)
+        )
+
+        assertEquals(
+            "v1.4.0",
+            SemVerComparator.selectReleaseForChannel(releases, UpdateChannel.STABLE)?.tagName
+        )
+        assertEquals(
+            "v2.0.0-beta.2",
+            SemVerComparator.selectReleaseForChannel(releases, UpdateChannel.BETA)?.tagName
+        )
+        assertEquals(
+            "v2.1.0-alpha.1",
+            SemVerComparator.selectReleaseForChannel(releases, UpdateChannel.DEVELOPMENT)?.tagName
+        )
+        assertNull(
+            SemVerComparator.selectReleaseForChannel(
+                listOf(GitHubReleaseDto(tagName = "v9.0.0", draft = true)),
+                UpdateChannel.DEVELOPMENT
+            )
+        )
+    }
+
+    @Test
+    fun `nexus ai client parses allowed actions and gives transparent local replies`() {
+        assertEquals(ThemeMode.LIGHT, NexusAiClient.parseLocalAction("Activar modo claro")?.themeMode)
+        assertEquals(AppScreen.UPDATE_CENTER, NexusAiClient.parseLocalAction("abrir actualizaciones")?.targetScreen)
+        assertNull(NexusAiClient.parseLocalAction("pregunta general sin accion"))
+
+        val reply = NexusAiClient.buildLocalReply("¿Qué proveedor de IA usa?", LauncherSettings())
+        assertTrue(reply.badge.contains("local", ignoreCase = true))
+        assertTrue(reply.text.contains("No existe un modelo propio"))
     }
 }

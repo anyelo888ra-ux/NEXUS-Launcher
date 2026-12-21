@@ -13,6 +13,7 @@ import com.example.nexus.apps.AuroraStoreProvider
 import com.example.nexus.apps.PlayStoreProvider
 import com.example.nexus.core.data.LauncherDatabase
 import com.example.nexus.core.data.LauncherRepository
+import com.example.nexus.core.data.SettingsBackupCodec
 import com.example.nexus.core.data.SettingsStore
 import com.example.nexus.core.model.AppFolder
 import com.example.nexus.core.model.AppScreen
@@ -24,6 +25,7 @@ import com.example.nexus.core.model.LocalApkInspection
 import com.example.nexus.core.model.NexusBuiltInWidgetType
 import com.example.nexus.core.model.PlacedWidget
 import com.example.nexus.core.model.StoreProviderInfo
+import com.example.nexus.core.model.UpdateChannel
 import com.example.nexus.core.model.UpdateCheckState
 import com.example.nexus.core.model.UpdateReleaseInfo
 import com.example.nexus.core.model.WallpaperSourceType
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -105,6 +108,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     val bindWidgetEvent: SharedFlow<Pair<Int, Intent>> = _bindWidgetEvent.asSharedFlow()
 
     private var pendingSystemWidget: SystemWidgetCandidate? = null
+    private var downloadJob: Job? = null
 
     val settings: StateFlow<LauncherSettings> = repository.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LauncherSettings())
@@ -155,15 +159,21 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Refresh wallpaper preview when wallpaper selection changes
+        // Refresh wallpaper preview and icon resolution when relevant settings change
         viewModelScope.launch {
-            var lastKey = ""
+            var lastWallpaperKey = ""
+            var lastLowMemory: Boolean? = null
             repository.settings.collect { s ->
-                val key = "${s.wallpaperSource}|${s.selectedPresetId}|${s.customWallpaperPath}"
-                if (key != lastKey) {
-                    lastKey = key
+                val wallpaperKey = "${s.wallpaperSource}|${s.selectedPresetId}|${s.customWallpaperPath}"
+                if (wallpaperKey != lastWallpaperKey) {
+                    lastWallpaperKey = wallpaperKey
                     loadWallpaperPreview(s)
                 }
+                if (lastLowMemory != null && lastLowMemory != s.lowMemoryIcons) {
+                    appManager.clearIconCache()
+                    loadAppsInternal(s.lowMemoryIcons, seedWorkspace = false)
+                }
+                lastLowMemory = s.lowMemoryIcons
             }
         }
     }
@@ -179,8 +189,14 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         _rawInstalledApps.value = apps
         if (seedWorkspace) {
             repository.seedInitialWorkspaceIfEmpty(apps)
+        } else if (apps.isNotEmpty()) {
+            repository.pruneUninstalledPackages(apps.map { it.packageName }.toSet())
         }
         _appsLoading.value = false
+    }
+
+    fun evictMemoryCache() {
+        appManager.clearIconCache()
     }
 
     fun reloadApps() {
@@ -257,6 +273,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                     emitToast("Desliza desde la barra de estado para ver notificaciones.")
                 }
             }
+            GestureAction.DESKTOP_MENU -> Unit
             GestureAction.NONE -> Unit
         }
     }
@@ -292,8 +309,14 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addAppToHome(app: InstalledApp, isInDock: Boolean = false) {
         viewModelScope.launch {
-            repository.addAppToHome(app, _activeHomePage.value, isInDock)
-            emitToast(if (isInDock) "${app.label} añadida al dock." else "${app.label} añadida al escritorio.")
+            val added = repository.addAppToHome(app, _activeHomePage.value, isInDock)
+            val msg = when {
+                !added && isInDock -> "${app.label} ya está en el dock."
+                !added -> "${app.label} ya está en el escritorio."
+                isInDock -> "${app.label} añadida al dock."
+                else -> "${app.label} añadida al escritorio."
+            }
+            emitToast(msg)
         }
     }
 
@@ -591,11 +614,11 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
             val s = settings.value
             val result = updateRepository.checkLatestRelease(
                 currentVersion = BuildConfig.VERSION_NAME,
-                postponedVersion = s.postponedUpdateVersion
+                postponedVersion = s.postponedUpdateVersion,
+                channel = s.updateChannel
             )
             repository.updateSettings { it.copy(lastUpdateCheckEpochMs = System.currentTimeMillis()) }
             if (silent && result is UpdateCheckState.Error) {
-                // Don't spam errors during silent background launch checks
                 _updateState.value = UpdateCheckState.Idle
             } else {
                 _updateState.value = result
@@ -603,11 +626,42 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun downloadUpdate(release: UpdateReleaseInfo) {
+    fun setUpdateChannel(channel: UpdateChannel) {
         viewModelScope.launch {
+            repository.updateSettings { it.copy(updateChannel = channel) }
+            emitToast("Canal cambiado a ${channel.label}.")
+            checkForUpdates(silent = false)
+        }
+    }
+
+    fun downloadUpdate(release: UpdateReleaseInfo) {
+        downloadJob?.cancel()
+        downloadJob = viewModelScope.launch {
             updateRepository.downloadAndVerifyApk(release).collect { state ->
                 _updateState.value = state
             }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateRepository.cancelActiveDownload()
+        downloadJob?.cancel()
+        downloadJob = null
+        _updateState.value = UpdateCheckState.Idle
+        emitToast("Descarga cancelada.")
+    }
+
+    fun exportSettingsJson(): String = SettingsBackupCodec.encode(settings.value)
+
+    fun importSettingsJson(rawJson: String) {
+        val result = SettingsBackupCodec.decode(rawJson, settings.value)
+        result.onSuccess { restored ->
+            viewModelScope.launch {
+                repository.updateSettings { restored }
+                emitToast("Configuración restaurada desde copia de seguridad.")
+            }
+        }.onFailure {
+            emitToast("Archivo de copia de seguridad inválido: ${it.localizedMessage ?: ""}")
         }
     }
 

@@ -1,5 +1,6 @@
 package com.example.nexus.ui.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -33,13 +34,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dock
-import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Height
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Remove
@@ -62,7 +64,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -134,9 +138,20 @@ fun HomeScreen(
     }
     val pageCount = settings.desktopPageCount.coerceIn(1, 5)
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { pageCount })
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(pageCount) {
+        if (pagerState.currentPage >= pageCount) {
+            pagerState.scrollToPage((pageCount - 1).coerceAtLeast(0))
+        }
+    }
 
     LaunchedEffect(pagerState.currentPage) {
         onPageChanged(pagerState.currentPage)
+    }
+
+    BackHandler(enabled = pagerState.currentPage > 0) {
+        scope.launch { pagerState.animateScrollToPage(0) }
     }
 
     var contextItem by remember { mutableStateOf<DesktopItem?>(null) }
@@ -154,7 +169,13 @@ fun HomeScreen(
             .pointerInput(settings.doubleTapAction, settings.longPressAction) {
                 detectTapGestures(
                     onDoubleTap = { onGesture(settings.doubleTapAction) },
-                    onLongPress = { showDesktopQuickMenu = true }
+                    onLongPress = {
+                        if (settings.longPressAction == GestureAction.DESKTOP_MENU) {
+                            showDesktopQuickMenu = true
+                        } else {
+                            onGesture(settings.longPressAction)
+                        }
+                    }
                 )
             }
             .pointerInput(settings.swipeUpAction, settings.swipeDownAction) {
@@ -396,6 +417,9 @@ fun HomeScreen(
                                 NexusBuiltInWidgetCard(
                                     type = widget.builtInType,
                                     surfaceAlpha = settings.surfaceTransparency,
+                                    use24Hour = settings.use24HourClock,
+                                    showDate = settings.showDate,
+                                    lightweightMode = settings.lightweightMode,
                                     onOpenApps = { onNavigate(AppScreen.APPS_MANAGER) },
                                     onOpenSettings = { onNavigate(AppScreen.SETTINGS) },
                                     onOpenWallpapers = { onNavigate(AppScreen.WALLPAPER_MANAGER) },
@@ -495,6 +519,7 @@ fun HomeScreen(
                                                     DesktopItemType.SHORTCUT_WALLPAPERS -> onNavigate(AppScreen.WALLPAPER_MANAGER)
                                                     DesktopItemType.SHORTCUT_UPDATER -> onNavigate(AppScreen.UPDATE_CENTER)
                                                     DesktopItemType.SHORTCUT_DESKTOP_MODE -> onNavigate(AppScreen.DESKTOP_MODE_INFO)
+                                                    DesktopItemType.SHORTCUT_ECOSYSTEM -> onNavigate(AppScreen.ECOSYSTEM)
                                                 }
                                             },
                                             onLongClick = { contextItem = item }
@@ -598,6 +623,7 @@ fun HomeScreen(
                                             DesktopItemType.SHORTCUT_WALLPAPERS -> onNavigate(AppScreen.WALLPAPER_MANAGER)
                                             DesktopItemType.SHORTCUT_UPDATER -> onNavigate(AppScreen.UPDATE_CENTER)
                                             DesktopItemType.SHORTCUT_DESKTOP_MODE -> onNavigate(AppScreen.DESKTOP_MODE_INFO)
+                                            DesktopItemType.SHORTCUT_ECOSYSTEM -> onNavigate(AppScreen.ECOSYSTEM)
                                         }
                                     },
                                     onLongClick = { contextItem = item }
@@ -666,6 +692,7 @@ fun HomeScreen(
                                     labelSizeSp = 11,
                                     lightweightMode = settings.lightweightMode,
                                     textColor = MaterialTheme.colorScheme.onSurface,
+                                    iconPackStyle = settings.iconPackStyle,
                                     onClick = {
                                         onOpenFolder(null)
                                         onLaunchApp(app.packageName, app.activityName)
@@ -736,7 +763,7 @@ fun HomeScreen(
                     }
                     if (!item.isInDock && pageCount > 1) {
                         val nextPage = (item.page + 1) % pageCount
-                        DialogAction(Icons.Rounded.DriveFileMove, "Mover a página ${nextPage + 1}") {
+                        DialogAction(Icons.AutoMirrored.Rounded.DriveFileMove, "Mover a página ${nextPage + 1}") {
                             onMoveDesktopItemToPage(item, nextPage); contextItem = null
                         }
                     }
@@ -765,7 +792,7 @@ fun HomeScreen(
                         onResizeWidgetHeight(widget, -32); contextWidget = null
                     }
                     if (pageCount > 1) {
-                        DialogAction(Icons.Rounded.DriveFileMove, "Mover a siguiente página") {
+                        DialogAction(Icons.AutoMirrored.Rounded.DriveFileMove, "Mover a siguiente página") {
                             onMoveWidgetPage(widget); contextWidget = null
                         }
                     }
@@ -795,6 +822,9 @@ fun HomeScreen(
                     }
                     DialogAction(Icons.Rounded.Apps, "Abrir cajón de apps") {
                         showDesktopQuickMenu = false; onOpenDrawer(false)
+                    }
+                    DialogAction(Icons.Rounded.Hub, "NEXUS Ecosystem (Search & Browser)") {
+                        showDesktopQuickMenu = false; onNavigate(AppScreen.ECOSYSTEM)
                     }
                     DialogAction(Icons.Rounded.Settings, "NEXUS Settings") {
                         showDesktopQuickMenu = false; onNavigate(AppScreen.SETTINGS)
@@ -832,6 +862,7 @@ private fun DesktopItemRenderer(
                 labelSizeSp = settings.labelSizeSp,
                 lightweightMode = settings.lightweightMode,
                 textColor = textColor,
+                iconPackStyle = settings.iconPackStyle,
                 onClick = onClick,
                 onLongClick = onLongClick
             )
