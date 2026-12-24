@@ -1,0 +1,412 @@
+name: NEXUS All-in-One Automation
+
+on:
+  push:
+    branches: [ main ]
+    tags:
+      - 'v*'
+  pull_request:
+    branches: [ main, develop ]
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publicar GitHub Release al finalizar'
+        required: false
+        default: false
+        type: boolean
+      tag_name:
+        description: 'Tag de release (ej. v2.0.0) si publish_release es true'
+        required: false
+        default: ''
+        type: string
+      prerelease:
+        description: 'Marcar release como Beta / Prerelease'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: nexus-all-in-one-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  quality-and-checks:
+    name: Quality, Tests & Security Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run AI Core, Desktop & Browser unit tests
+        run: |
+          node --test ai-core/tests/ai-core.test.js
+          node --test desktop/tests/desktop.test.js
+          node --test browser/tests/browser.test.js
+
+      - name: Verify SQLite FTS5 & run NEXUS Search tests
+        run: |
+          python3 -c "import sqlite3; c=sqlite3.connect(':memory:'); c.execute('CREATE VIRTUAL TABLE t USING fts5(x)'); print('FTS5 OK')"
+          python3 -m unittest discover -s search-backend/tests -t search-backend -v
+
+      - name: Validate JSON files & Gradle wrapper
+        run: |
+          python3 -c "
+          import json, pathlib
+          for p in ['shared-api/android-images.json', 'metadata.json', 'ai-core/package.json', 'desktop/package.json', 'browser/package.json', 'website/package.json']:
+              json.loads(pathlib.Path(p).read_text(encoding='utf-8'))
+          print('JSON OK')
+          "
+          test -f gradlew
+          test -f build.gradle.kts
+          test -f settings.gradle.kts
+          echo "Gradle project structure OK."
+
+      - name: Validate workflow YAML syntax
+        run: |
+          python3 -c "
+          import pathlib
+          t = pathlib.Path('.github/workflows/nexus-all-in-one.yml').read_text(encoding='utf-8')
+          assert '\t' not in t, 'Tab character found in workflow YAML'
+          for k in ('name:', 'on:', 'permissions:', 'jobs:'):
+              assert k in t, f'Missing {k}'
+          try:
+              import yaml
+              yaml.safe_load(t)
+              print('Workflow YAML strict parse OK')
+          except ImportError:
+              print('Workflow YAML structural check OK (PyYAML not installed)')
+          "
+
+      - name: Scan for accidental hardcoded secrets
+        run: |
+          if grep -rnIE --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=build --exclude-dir=out --exclude='*.test.js' --exclude='validate.mjs' \
+            '(AIza[0-9A-Za-z\-_]{25,}|sk-[0-9A-Za-z]{25,}|ghp_[0-9A-Za-z]{25,}|-----BEGIN (RSA |EC )?PRIVATE KEY-----)' .; then
+            echo "ERROR: Potential hardcoded secret detected!"
+            exit 1
+          fi
+          echo "Secret scan OK (0 matches)."
+
+  android-build:
+    name: Build & Test Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle with cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission to gradlew
+        run: chmod +x gradlew
+
+      - name: Verify Gradle wrapper
+        run: ./gradlew --version
+
+      - name: Run unit & Robolectric tests
+        run: ./gradlew test :app:testDebugUnitTest --stacktrace
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-android-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Assemble Debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Check optional Release signing secrets
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASS" ] && [ -n "$KEY_PASS" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > my-upload-key.jks
+            if [ -s my-upload-key.jks ]; then
+              echo "signed=true" >> "$GITHUB_OUTPUT"
+              echo "Release signing keystore configured."
+            else
+              echo "Release keystore decoded empty; aborting."
+              exit 1
+            fi
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets not set; publishing Debug APK only."
+          fi
+
+      - name: Assemble Release APK (when secrets exist)
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Package Android APKs and SHA-256
+        run: |
+          mkdir -p artifacts/android
+          TAG_PART="${{ inputs.tag_name || github.ref_name }}"
+          SAFE_TAG=$(echo "$TAG_PART" | tr '/ ' '--')
+          cp app/build/outputs/apk/debug/app-debug.apk "artifacts/android/NEXUS-Launcher-${SAFE_TAG}-debug.apk"
+          if [ "${{ steps.signing.outputs.signed }}" = "true" ] && [ -d app/build/outputs/apk/release ]; then
+            REL_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            if [ -n "$REL_APK" ] && [ -f "$REL_APK" ]; then
+              cp "$REL_APK" "artifacts/android/NEXUS-Launcher-${SAFE_TAG}-release.apk"
+            fi
+          fi
+          (cd artifacts/android && sha256sum *.apk > SHA256SUMS-android.txt)
+          cat artifacts/android/SHA256SUMS-android.txt
+
+      - name: Clean temporary keystore
+        if: always()
+        run: rm -f my-upload-key.jks
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-android-apks
+          path: artifacts/android/*
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-desktop-build:
+    name: Build Windows NEXUS Desktop
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test NEXUS Desktop core
+        run: node --test desktop/tests/desktop.test.js
+
+      - name: Install Electron dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Package Windows installer & portable
+        working-directory: desktop
+        run: npm run dist:win
+
+      - name: Compute SHA-256 checksums
+        shell: bash
+        run: |
+          mkdir -p artifacts/desktop
+          cp desktop/dist/*.exe artifacts/desktop/
+          (cd artifacts/desktop && sha256sum *.exe > SHA256SUMS-desktop.txt)
+          cat artifacts/desktop/SHA256SUMS-desktop.txt
+
+      - name: Upload Windows Desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-desktop-windows
+          path: artifacts/desktop/*
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-browser-build:
+    name: Build Windows NEXUS Browser
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test NEXUS Browser core
+        run: node --test browser/tests/browser.test.js
+
+      - name: Install Electron dependencies
+        working-directory: browser
+        run: npm install --no-audit --no-fund
+
+      - name: Package Windows installer & portable
+        working-directory: browser
+        run: npm run dist:win
+
+      - name: Compute SHA-256 checksums
+        shell: bash
+        run: |
+          mkdir -p artifacts/browser
+          cp browser/dist/*.exe artifacts/browser/
+          (cd artifacts/browser && sha256sum *.exe > SHA256SUMS-browser.txt)
+          cat artifacts/browser/SHA256SUMS-browser.txt
+
+      - name: Upload Windows Browser artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-browser-windows
+          path: artifacts/browser/*
+          if-no-files-found: error
+          retention-days: 14
+
+  website-build:
+    name: Build & Validate Website
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build static website for GitHub Pages
+        env:
+          NEXUS_BASE_PATH: /${{ github.event.repository.name }}
+          NEXUS_SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+        run: |
+          cd website
+          npm run build
+
+      - name: Validate routes, links, SEO, assets & secrets
+        env:
+          NEXUS_BASE_PATH: /${{ github.event.repository.name }}
+        run: |
+          cd website
+          npm run validate
+
+      - name: Configure GitHub Pages
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: website/out
+
+  website-deploy:
+    name: Deploy Website to GitHub Pages
+    needs: website-build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  publish-release:
+    name: Publish Unified GitHub Release
+    needs: [quality-and-checks, android-build, windows-desktop-build, windows-browser-build, website-build]
+    if: always() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: nexus-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Exclude test reports & merge SHA-256 checksums
+        run: |
+          rm -rf release-assets/TEST-*.xml release-assets/*.html release-assets/*.css release-assets/*.js 2>/dev/null || true
+          find release-assets -type f \( -name '*.apk' -o -name '*.exe' \) | grep -q . || {
+            echo "No distributable APK/EXE files found; aborting release."
+            exit 1
+          }
+          mkdir -p release-final
+          find release-assets -type f \( -name '*.apk' -o -name '*.exe' \) -exec cp {} release-final/ \;
+          (cd release-final && sha256sum * > SHA256SUMS.txt)
+          cat <<EOF > release-notes.md
+          ## NEXUS Ecosystem ${{ inputs.tag_name || github.ref_name }}
+
+          ### Estado automático de compilación por componente
+          - Quality & Security: \`${{ needs.quality-and-checks.result }}\`
+          - Android Launcher APK: \`${{ needs.android-build.result }}\`
+          - Windows NEXUS Desktop: \`${{ needs.windows-desktop-build.result }}\`
+          - Windows NEXUS Browser: \`${{ needs.windows-browser-build.result }}\`
+          - Website (GitHub Pages): \`${{ needs.website-build.result }}\`
+
+          Verifica siempre los hashes en \`SHA256SUMS.txt\` antes de instalar.
+          EOF
+
+      - name: Create GitHub Release (never overwrite existing)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name || github.ref_name }}
+          PRERELEASE: ${{ inputs.prerelease || 'false' }}
+        run: |
+          if [ -z "$TAG" ]; then
+            echo "Tag vacío; abortando publicación."
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG ya existe; no se sobrescribe."
+            exit 1
+          fi
+          FLAGS=""
+          if [ "$PRERELEASE" = "true" ] || echo "$TAG" | grep -Eiq '(alpha|beta|rc|dev)'; then
+            FLAGS="--prerelease"
+          fi
+          gh release create "$TAG" release-final/* --title "NEXUS Ecosystem $TAG" --notes-file release-notes.md $FLAGS

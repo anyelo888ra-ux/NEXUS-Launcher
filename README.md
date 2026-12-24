@@ -20,13 +20,14 @@ Repositorio oficial: `https://github.com/anyelo888ra-ux/NEXUS-Launcher`
 
 ---
 
-## Workflows independientes de GitHub Actions
+## Workflow único de GitHub Actions
 
-- `.github/workflows/android-build.yml` — Pruebas, APK Debug/Release (con secretos opcionales) y `SHA256SUMS-android.txt`.
-- `.github/workflows/desktop-build.yml` — Pruebas y empaquetado Windows NSIS/Portable + `SHA256SUMS-desktop.txt`.
-- `.github/workflows/website-deploy.yml` — Compilación, validación de rutas/enlaces/SEO/secretos y despliegue automático a GitHub Pages.
-- `.github/workflows/unified-release.yml` — Release unificada por tag `v*` o manual, sin sobrescribir ni duplicar releases.
-- `.github/workflows/quality.yml` — Suite multiplataforma, validación JSON/YAML y escaneo de secretos.
+- `.github/workflows/nexus-all-in-one.yml` — Ejecuta automáticamente en un solo flujo:
+  - Calidad, pruebas (`ai-core`, `desktop`, `browser`, `search-backend`), validación JSON/YAML y escaneo de secretos.
+  - Compilación y pruebas **Android** (APK Debug y APK Release opcional si existen secretos + `SHA256SUMS-android.txt`).
+  - Compilación y empaquetado **Windows** de **NEXUS Desktop** y **NEXUS Browser** (NSIS/Portable + SHA-256).
+  - Compilación, validación y despliegue automático de la **Web Oficial** a GitHub Pages en `main`.
+  - Publicación automática de una **GitHub Release unificada** al subir un tag `v*` o ejecutarlo manualmente con `publish_release: true`.
 
 ---
 
