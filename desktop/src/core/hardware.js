@@ -27,6 +27,28 @@ function detectHardware(options = {}) {
   const virtualization = detectVirtualization(platform);
   const recommendations = buildRecommendations({ totalRamMb, cpuCores, freeDiskGb, arch, virtualization });
 
+  const qemuBin = platform === 'win32' ? 'qemu-system-x86_64.exe' : 'qemu-system-x86_64';
+  const qemuImgBin = platform === 'win32' ? 'qemu-img.exe' : 'qemu-img';
+  const qemuPath = resolveBinary(qemuBin);
+  const qemuImgPath = resolveBinary(qemuImgBin);
+  const vboxManagePath = resolveBinary(
+    platform === 'win32' ? 'VBoxManage.exe' : 'VBoxManage',
+    platform === 'win32' ? ['C:\\Program Files\\Oracle\\VirtualBox\\VBoxManage.exe'] : []
+  );
+  const adbPath = resolveBinary(
+    platform === 'win32' ? 'adb.exe' : 'adb',
+    platform === 'win32'
+      ? [
+          process.env.LOCALAPPDATA ? `${process.env.LOCALAPPDATA}\\Android\\Sdk\\platform-tools\\adb.exe` : null,
+          'C:\\Android\\platform-tools\\adb.exe'
+        ].filter(Boolean)
+      : []
+  );
+
+  const availableHypervisors = [];
+  if (qemuPath) availableHypervisors.push('qemu');
+  if (vboxManagePath) availableHypervisors.push('virtualbox');
+
   return {
     platform,
     osRelease: os.release(),
@@ -38,20 +60,33 @@ function detectHardware(options = {}) {
     freeRamMb,
     freeDiskGb,
     virtualization,
-    qemuInstalled: isBinaryAvailable(platform === 'win32' ? 'qemu-system-x86_64.exe' : 'qemu-system-x86_64'),
-    qemuImgInstalled: isBinaryAvailable(platform === 'win32' ? 'qemu-img.exe' : 'qemu-img'),
+    qemuInstalled: Boolean(qemuPath),
+    qemuPath,
+    qemuImgInstalled: Boolean(qemuImgPath),
+    virtualboxInstalled: Boolean(vboxManagePath),
+    vboxManagePath,
+    adbInstalled: Boolean(adbPath),
+    adbPath,
+    availableHypervisors,
     recommendations
   };
 }
 
-function isBinaryAvailable(name) {
+function resolveBinary(name, fallbackPaths = []) {
   try {
     const cmd = process.platform === 'win32' ? 'where' : 'which';
-    execFileSync(cmd, [name], { stdio: 'ignore', timeout: 3000 });
-    return true;
+    const out = execFileSync(cmd, [name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 })
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
+    if (out) return out;
   } catch {
-    return false;
+    // Continuar con rutas conocidas
   }
+  for (const candidate of fallbackPaths) {
+    if (candidate && fs.existsSync(candidate)) return candidate;
+  }
+  return null;
 }
 
 function detectVirtualization(platform) {

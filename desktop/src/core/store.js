@@ -8,6 +8,11 @@ const DEFAULT_STATE = {
     theme: 'dark',
     language: 'es',
     updateChannel: 'stable',
+    defaultHypervisor: 'qemu',
+    adbPath: '',
+    vboxManagePath: '',
+    autoProvisionNexusOnInstall: true,
+    stockLauncherAction: 'disable',
     searchBackendUrl: 'http://127.0.0.1:8787',
     browserPath: '',
     autoCheckUpdates: true,
@@ -69,8 +74,10 @@ class DesktopStore {
     const vm = this.state.vms.find((v) => v.id === vmId);
     if (!vm) return false;
     this.state.vms = this.state.vms.filter((v) => v.id !== vmId);
-    if (removeFiles && vm.vmDir && vm.vmDir.startsWith(this.storageDir) && fs.existsSync(vm.vmDir)) {
-      fs.rmSync(vm.vmDir, { recursive: true, force: true });
+    const resolvedBase = path.resolve(this.storageDir);
+    const resolvedVmDir = vm.vmDir ? path.resolve(vm.vmDir) : '';
+    if (removeFiles && resolvedVmDir.startsWith(resolvedBase + path.sep) && fs.existsSync(resolvedVmDir)) {
+      fs.rmSync(resolvedVmDir, { recursive: true, force: true });
     }
     this.log('info', `VM eliminada: ${vm.name}`);
     return true;

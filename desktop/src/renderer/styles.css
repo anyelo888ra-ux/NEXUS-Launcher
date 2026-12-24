@@ -31,4 +31,13 @@ input, select { width: 100%; max-width: 360px; padding: 9px 12px; border-radius:
 .badge { font-size: .72rem; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
 .badge.ok { color: var(--ok); border-color: var(--ok); }
 .badge.warn { color: var(--warn); border-color: var(--warn); }
+.badge.err { color: var(--err); border-color: var(--err); }
 .mono { font-family: Consolas, monospace; font-size: .82rem; color: var(--muted); }
+.check-row { display: flex; align-items: center; gap: 10px; margin: 10px 0; cursor: pointer; font-size: .92rem; color: var(--fg); }
+.check-row input[type="checkbox"] { width: auto; max-width: none; accent-color: var(--accent); }
+.step-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.step-item { padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); display: flex; justify-content: space-between; gap: 12px; font-size: .86rem; }
+.progress-bar { width: 100%; height: 8px; border-radius: 999px; background: var(--panel); overflow: hidden; border: 1px solid var(--line); margin-top: 8px; }
+.progress-bar > div { height: 100%; background: var(--accent); transition: width .2s ease; }
+.callout { border-left: 3px solid var(--warn); padding: 10px 14px; background: rgba(251,191,36,.08); border-radius: 8px; font-size: .88rem; margin: 10px 0; }
+

@@ -43,14 +43,23 @@ function createVmRecord(input, baseDir) {
   const id = crypto.randomUUID();
   const profile = VM_PROFILES[input.profile] || VM_PROFILES.balanced;
   const diskGb = Math.max(8, Math.min(256, Number(input.diskGb || profile.diskGb)));
+  const hypervisor = input.hypervisor === 'virtualbox' ? 'virtualbox' : 'qemu';
   const vmDir = path.join(baseDir, 'vms', id);
-  const diskPath = path.join(vmDir, 'disk.qcow2');
+  const diskPath = path.join(vmDir, hypervisor === 'virtualbox' ? 'disk.vdi' : 'disk.qcow2');
+  const rawAdbPort = Number(input.adbPort || 5555);
+  const adbPort = Number.isInteger(rawAdbPort) && rawAdbPort >= 1024 && rawAdbPort <= 65535 ? rawAdbPort : 5555;
+  const replaceStockMode = ['disable', 'uninstall_user0', 'keep'].includes(input.replaceStockMode)
+    ? input.replaceStockMode
+    : 'disable';
 
   return {
     id,
     name: sanitizeVmName(input.name),
     androidVersion: String(input.androidVersion || '9'),
     architecture: input.architecture === 'x86' ? 'x86' : 'x86_64',
+    hypervisor,
+    vboxVmName: hypervisor === 'virtualbox' ? `NEXUS-${id.slice(0, 8)}` : null,
+    adbPort,
     imageId: input.imageId || null,
     isoPath: input.isoPath || null,
     diskPath,
@@ -64,6 +73,12 @@ function createVmRecord(input, baseDir) {
     graphicsMode: ['auto', 'std', 'virtio', 'swangle'].includes(input.graphicsMode) ? input.graphicsMode : profile.graphicsMode,
     sharedFolderPath: input.sharedFolderPath || null,
     profile: profile.id,
+    autoProvisionOnInstall: input.autoProvisionOnInstall !== false,
+    useRootForLauncherSwap: input.useRootForLauncherSwap !== false,
+    replaceStockMode,
+    stockLauncherPackage: input.stockLauncherPackage || null,
+    nexusProvisioned: Boolean(input.nexusProvisioned),
+    nexusVersionInstalled: input.nexusVersionInstalled || null,
     status: 'stopped',
     installed: false,
     createdAt: new Date().toISOString()
@@ -96,7 +111,8 @@ function buildQemuArgs(vm, { accelerator = 'tcg', bootFromIso = false } = {}) {
   }
 
   if (vm.networkMode === 'user_nat') {
-    args.push('-netdev', 'user,id=net0', '-device', 'e1000,netdev=net0');
+    const adbPort = Number.isInteger(vm.adbPort) && vm.adbPort >= 1024 && vm.adbPort <= 65535 ? vm.adbPort : 5555;
+    args.push('-netdev', `user,id=net0,hostfwd=tcp:127.0.0.1:${adbPort}-:5555`, '-device', 'e1000,netdev=net0');
   } else {
     args.push('-nic', 'none');
   }
