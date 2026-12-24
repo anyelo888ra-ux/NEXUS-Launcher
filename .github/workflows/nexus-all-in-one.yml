@@ -12,10 +12,10 @@ on:
       publish_release:
         description: 'Publicar GitHub Release al finalizar'
         required: false
-        default: false
+        default: true
         type: boolean
       tag_name:
-        description: 'Tag de release (ej. v2.0.0) si publish_release es true'
+        description: 'Tag de release opcional (ej. v2.0.0). Vacío genera uno automático en main.'
         required: false
         default: ''
         type: string
@@ -354,7 +354,7 @@ jobs:
   publish-release:
     name: Publish Unified GitHub Release
     needs: [quality-and-checks, android-build, windows-desktop-build, windows-browser-build, website-build]
-    if: always() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true))
+    if: always() && !cancelled() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release != false))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -368,8 +368,57 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Exclude test reports & merge SHA-256 checksums
+      - name: Resolve release tag & channel
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
+          AUTO_PRE="false"
+          USE_TARGET="false"
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+            if [ "$REF" != "refs/tags/$TAG" ]; then
+              USE_TARGET="true"
+            fi
+          elif [[ "$REF" == refs/tags/v* ]]; then
+            TAG="$REF_NAME"
+          else
+            TAG="v2.0.0-dev.${RUN_NUMBER}"
+            AUTO_PRE="true"
+            USE_TARGET="true"
+          fi
+
+          if ! echo "$TAG" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+            echo "Tag inválido: $TAG"
+            exit 1
+          fi
+
+          IS_PRE="false"
+          if [ "$INPUT_PRERELEASE" = "true" ] || [ "$AUTO_PRE" = "true" ] || echo "$TAG" | grep -Eiq '(alpha|beta|rc|dev)'; then
+            IS_PRE="true"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+          echo "use_target=$USE_TARGET" >> "$GITHUB_OUTPUT"
+
+      - name: Exclude test reports & merge SHA-256 checksums
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          QUALITY_RES: ${{ needs.quality-and-checks.result }}
+          ANDROID_RES: ${{ needs.android-build.result }}
+          DESKTOP_RES: ${{ needs.windows-desktop-build.result }}
+          BROWSER_RES: ${{ needs.windows-browser-build.result }}
+          WEBSITE_RES: ${{ needs.website-build.result }}
+        run: |
+          if [ ! -d release-assets ]; then
+            echo "No se descargaron artefactos; abortando publicación."
+            exit 1
+          fi
           rm -rf release-assets/TEST-*.xml release-assets/*.html release-assets/*.css release-assets/*.js 2>/dev/null || true
           find release-assets -type f \( -name '*.apk' -o -name '*.exe' \) | grep -q . || {
             echo "No distributable APK/EXE files found; aborting release."
@@ -379,14 +428,14 @@ jobs:
           find release-assets -type f \( -name '*.apk' -o -name '*.exe' \) -exec cp {} release-final/ \;
           (cd release-final && sha256sum * > SHA256SUMS.txt)
           cat <<EOF > release-notes.md
-          ## NEXUS Ecosystem ${{ inputs.tag_name || github.ref_name }}
+          ## NEXUS Ecosystem ${RELEASE_TAG}
 
           ### Estado automático de compilación por componente
-          - Quality & Security: \`${{ needs.quality-and-checks.result }}\`
-          - Android Launcher APK: \`${{ needs.android-build.result }}\`
-          - Windows NEXUS Desktop: \`${{ needs.windows-desktop-build.result }}\`
-          - Windows NEXUS Browser: \`${{ needs.windows-browser-build.result }}\`
-          - Website (GitHub Pages): \`${{ needs.website-build.result }}\`
+          - Quality & Security: \`${QUALITY_RES}\`
+          - Android Launcher APK: \`${ANDROID_RES}\`
+          - Windows NEXUS Desktop: \`${DESKTOP_RES}\`
+          - Windows NEXUS Browser: \`${BROWSER_RES}\`
+          - Website (GitHub Pages): \`${WEBSITE_RES}\`
 
           Verifica siempre los hashes en \`SHA256SUMS.txt\` antes de instalar.
           EOF
@@ -394,19 +443,25 @@ jobs:
       - name: Create GitHub Release (never overwrite existing)
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag_name || github.ref_name }}
-          PRERELEASE: ${{ inputs.prerelease || 'false' }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          USE_TARGET: ${{ steps.meta.outputs.use_target }}
+          TARGET_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
         run: |
           if [ -z "$TAG" ]; then
             echo "Tag vacío; abortando publicación."
             exit 1
           fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             echo "Release $TAG ya existe; no se sobrescribe."
             exit 1
           fi
-          FLAGS=""
-          if [ "$PRERELEASE" = "true" ] || echo "$TAG" | grep -Eiq '(alpha|beta|rc|dev)'; then
-            FLAGS="--prerelease"
+          ARGS=(release create "$TAG" release-final/* --repo "$REPO" --title "NEXUS Ecosystem $TAG" --notes-file release-notes.md)
+          if [ "$USE_TARGET" = "true" ]; then
+            ARGS+=(--target "$TARGET_SHA")
           fi
-          gh release create "$TAG" release-final/* --title "NEXUS Ecosystem $TAG" --notes-file release-notes.md $FLAGS
+          if [ "$PRERELEASE" = "true" ]; then
+            ARGS+=(--prerelease)
+          fi
+          gh "${ARGS[@]}"
