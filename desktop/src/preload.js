@@ -15,23 +15,27 @@ contextBridge.exposeInMainWorld('nexusDesktop', {
   refreshHardware: () => ipcRenderer.invoke('nexus:refresh-hardware'),
   saveSettings: (patch) => ipcRenderer.invoke('nexus:save-settings', patch),
 
-  // Oracle VirtualBox
+  // Oracle VirtualBox & VMware
   vboxFetchLatest: () => ipcRenderer.invoke('nexus:vbox-fetch-latest'),
   vboxDownload: (payload) => ipcRenderer.invoke('nexus:vbox-download', payload),
   vboxLaunchInstaller: (installerPath) => ipcRenderer.invoke('nexus:vbox-launch-installer', installerPath),
   vboxInstallExtPack: (payload) => ipcRenderer.invoke('nexus:vbox-install-extpack', payload),
   vboxOpenGui: () => ipcRenderer.invoke('nexus:vbox-open-gui'),
+  vmwareOpenGui: () => ipcRenderer.invoke('nexus:vmware-open-gui'),
 
-  // VMs VirtualBox
+  // VMs (VMware / VirtualBox)
   createVm: (payload) => ipcRenderer.invoke('nexus:create-vm', payload),
   updateVm: (vmId, patch) => ipcRenderer.invoke('nexus:update-vm', vmId, patch),
   startVm: (vmId, options) => ipcRenderer.invoke('nexus:start-vm', vmId, options),
   pauseVm: (vmId) => ipcRenderer.invoke('nexus:pause-vm', vmId),
   resumeVm: (vmId) => ipcRenderer.invoke('nexus:resume-vm', vmId),
+  resetVm: (vmId) => ipcRenderer.invoke('nexus:reset-vm', vmId),
   stopVm: (vmId, options) => ipcRenderer.invoke('nexus:stop-vm', vmId, options),
   deleteVm: (vmId, opts) => ipcRenderer.invoke('nexus:delete-vm', vmId, opts),
+  vmOpenGui: (vmId) => ipcRenderer.invoke('nexus:vm-open-gui', vmId),
+  vmGetGuestIp: (vmId) => ipcRenderer.invoke('nexus:vm-guest-ip', vmId),
 
-  // Snapshots VirtualBox
+  // Snapshots (VMware / VirtualBox)
   vboxListSnapshots: (vmId) => ipcRenderer.invoke('nexus:vbox-snapshots-list', vmId),
   vboxTakeSnapshot: (payload) => ipcRenderer.invoke('nexus:vbox-snapshot-take', payload),
   vboxRestoreSnapshot: (payload) => ipcRenderer.invoke('nexus:vbox-snapshot-restore', payload),

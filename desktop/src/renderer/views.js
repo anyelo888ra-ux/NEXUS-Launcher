@@ -10,6 +10,22 @@ window.NEXUS_VIEWS = (() => {
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
 
+  function getResolvedEngine(hw, pref = 'auto') {
+    const vmwareOk = Boolean(hw.effectiveVmrunPath);
+    const vboxOk = Boolean(hw.effectiveVboxPath);
+    if (pref === 'vmware') return vmwareOk ? 'vmware' : null;
+    if (pref === 'virtualbox') return vboxOk ? 'virtualbox' : null;
+    if (vmwareOk) return 'vmware';
+    if (vboxOk) return 'virtualbox';
+    return null;
+  }
+
+  function engineLabel(hv) {
+    if (hv === 'vmware') return 'VMware';
+    if (hv === 'virtualbox') return 'VirtualBox';
+    return 'Ninguno';
+  }
+
   function renderStepList(provisionSteps) {
     if (!provisionSteps.length) {
       return '<div class="mono">Aún no se ha ejecutado ningún aprovisionamiento en esta sesión.</div>';
@@ -20,42 +36,66 @@ window.NEXUS_VIEWS = (() => {
     }).join('')}</div>`;
   }
 
-  function renderProgressBar(prog) {
+  function renderProgressInner(prog) {
     if (!prog) return '';
     return `
       <div class="progress-bar"><div style="width:${Number(prog.percent || 0)}%"></div></div>
       <div class="mono" style="margin-top:4px">${fmtBytes(prog.downloadedBytes)} / ${fmtBytes(prog.totalBytes)} (${prog.percent ?? 0}%)</div>`;
   }
 
+  function renderProgressBar(id, prog) {
+    return `<div data-progress-for="${esc(id)}">${renderProgressInner(prog)}</div>`;
+  }
+
   function renderDashboard(ctx) {
     const { state } = ctx;
     const hw = state.hardware;
+    const vmwareOk = Boolean(hw.effectiveVmrunPath);
     const vboxOk = Boolean(hw.effectiveVboxPath);
+    const anyOk = vmwareOk || vboxOk;
+    const active = hw.activeHypervisor || (vmwareOk ? 'vmware' : vboxOk ? 'virtualbox' : null);
     const runningCount = state.vms.filter((v) => v.status === 'running').length;
+    const pausedCount = state.vms.filter((v) => v.status === 'paused').length;
+
+    const kpiTitle = active === 'vmware'
+      ? `VMware ${hw.vmwareVersion || 'listo'}`
+      : active === 'virtualbox'
+        ? `VirtualBox ${hw.vboxVersion || 'listo'}`
+        : 'Sin motor';
+    const kpiSub = vmwareOk && vboxOk
+      ? 'VMware + VirtualBox disponibles'
+      : vmwareOk
+        ? '2º plano (nogui) · sin VirtualBox'
+        : vboxOk
+          ? `${hw.vboxExtPacks?.length || 0} Extension Pack(s)`
+          : 'Instala VMware o VirtualBox';
 
     return `
       <div class="hero-banner">
         <div>
           <div class="hero-tag">● NEXUS Ecosystem · ${esc(state.latestReleaseTag || 'v2.0.0-dev.2')}</div>
           <h1>Bienvenido a NEXUS Desktop</h1>
-          <p>Administra e instala Android virtual usando exclusivamente <strong>Oracle VirtualBox</strong>, aprovisiona <strong>NEXUS Launcher</strong> con permisos root dentro de la VM y controla snapshots desde una interfaz moderna.</p>
+          <p>Crea y controla máquinas virtuales Android reales en segundo plano con <strong>${vmwareOk ? 'VMware Workstation/Player' : vboxOk ? 'Oracle VirtualBox' : 'VMware o Oracle VirtualBox'}</strong>, aprovisiona <strong>NEXUS Launcher</strong> con permisos root dentro de la VM y gestiona snapshots sin tener que instalar dos hipervisores.</p>
         </div>
         <div class="row">
           <button class="btn" id="heroWizardBtn">Abrir Asistente NEXUS</button>
-          <button class="btn secondary" id="heroVboxBtn">${vboxOk ? 'Gestionar VirtualBox' : 'Instalar VirtualBox'}</button>
+          <button class="btn secondary" id="heroVboxBtn">${anyOk ? 'Gestionar motores VM' : 'Instalar motor VM'}</button>
         </div>
       </div>
 
-      ${!vboxOk ? `
+      ${!anyOk ? `
         <div class="callout">
-          <strong>Acción recomendada:</strong> Oracle VirtualBox no se detectó en este equipo. Puedes descargarlo e instalarlo directamente desde la sección <strong>Motor VirtualBox</strong> (fuente oficial: virtualbox.org/wiki/Downloads) con verificación SHA-256.
+          <strong>Acción recomendada:</strong> No se detectó VMware ni Oracle VirtualBox en este equipo. Si ya tienes VMware, indica la ruta de <code>vmrun.exe</code> en <strong>Configuración</strong>. Si no, puedes instalar VirtualBox desde <strong>Motores VM</strong> con verificación SHA-256.
+        </div>` : vmwareOk && !vboxOk ? `
+        <div class="callout ok">
+          <strong>VMware detectado:</strong> NEXUS Desktop usará tu instalación de VMware (${esc(hw.vmwareProduct === 'player' ? 'Player' : 'Workstation')}${hw.vmwareVersion ? ` v${esc(hw.vmwareVersion)}` : ''}) para ejecutar Android en segundo plano (<code>nogui</code>). No necesitas instalar VirtualBox.
         </div>` : ''}
 
       <div class="grid">
         <div class="card compact">
-          <small>Oracle VirtualBox</small>
-          <div class="kpi">${vboxOk ? esc(hw.vboxVersion || 'Listo') : 'No instalado'}</div>
-          <div class="kpi-sub">${vboxOk ? `${hw.vboxExtPacks?.length || 0} Extension Pack(s)` : 'Requerido para iniciar VMs'}</div>
+          <small>Motor de virtualización</small>
+          <div class="kpi">${esc(kpiTitle)}</div>
+          <div class="kpi-sub">${esc(kpiSub)}</div>
         </div>
         <div class="card compact">
           <small>Memoria RAM</small>
@@ -70,7 +110,7 @@ window.NEXUS_VIEWS = (() => {
         <div class="card compact">
           <small>Máquinas virtuales</small>
           <div class="kpi">${state.vms.length}</div>
-          <div class="kpi-sub">${runningCount} en ejecución · ADB ${hw.effectiveAdbPath ? '✓' : 'no detectado'}</div>
+          <div class="kpi-sub">${runningCount} activas${pausedCount ? ` · ${pausedCount} susp.` : ''} · ADB ${hw.effectiveAdbPath ? '✓' : 'no detectado'}</div>
         </div>
       </div>
 
@@ -85,7 +125,7 @@ window.NEXUS_VIEWS = (() => {
           </div>
           ${hw.recommendations.notes.length
             ? hw.recommendations.notes.map((n) => `<div class="mono" style="margin:5px 0">• ${esc(n)}</div>`).join('')
-            : '<div class="mono">Tu hardware cumple todos los requisitos recomendados para VirtualBox + Android.</div>'}
+            : '<div class="mono">Tu hardware cumple todos los requisitos recomendados para ejecutar Android en VM.</div>'}
         </div>
         <div class="card">
           <h3>Accesos rápidos</h3>
@@ -103,9 +143,16 @@ window.NEXUS_VIEWS = (() => {
   function renderInstallerWizard(ctx) {
     const { state, wizard, progressMap } = ctx;
     const hw = state.hardware;
+    const vmwareOk = Boolean(hw.effectiveVmrunPath);
     const vboxOk = Boolean(hw.effectiveVboxPath);
+    const chosenPref = wizard.hypervisor || 'auto';
+    const resolvedEngine = getResolvedEngine(hw, chosenPref);
+    const engineReady = Boolean(resolvedEngine);
+    const diskExt = resolvedEngine === 'vmware' ? 'VMDK' : 'VDI';
+    const missingVdisk = resolvedEngine === 'vmware' && !hw.effectiveVdiskPath;
+
     const steps = [
-      { n: 1, label: 'VirtualBox' },
+      { n: 1, label: 'Motor VM' },
       { n: 2, label: 'Android VM' },
       { n: 3, label: 'NEXUS APK' },
       { n: 4, label: 'Finalizar' }
@@ -122,27 +169,51 @@ window.NEXUS_VIEWS = (() => {
 
     let body = '';
     if (wizard.step === 1) {
+      const showVboxDownloader = (!vmwareOk && !vboxOk) || (chosenPref === 'virtualbox' && !vboxOk);
       body = `
         <div class="card">
-          <h2>Paso 1 · Motor Oracle VirtualBox</h2>
-          <p class="subtitle">NEXUS Desktop usa exclusivamente Oracle VirtualBox para garantizar estabilidad, snapshots y redirección NAT de ADB en Windows 10/11.</p>
+          <h2>Paso 1 · Elegir motor de virtualización</h2>
+          <p class="subtitle">Usa el hipervisor que ya tienes instalado. Si ya tienes <strong>VMware</strong>, NEXUS Desktop creará la VM <code>.vmx/.vmdk</code> y la ejecutará en segundo plano (<code>nogui</code>) sin obligarte a instalar VirtualBox.</p>
+          <div class="form-grid" style="margin-bottom:14px">
+            <div>
+              <label>Hipervisor para esta máquina virtual</label>
+              <select id="wizHypervisor">
+                <option value="auto" ${chosenPref === 'auto' ? 'selected' : ''}>Automático (${vmwareOk ? 'usará VMware' : vboxOk ? 'usará VirtualBox' : 'sin detectar'})</option>
+                <option value="vmware" ${chosenPref === 'vmware' ? 'selected' : ''}>VMware Workstation / Player ${vmwareOk ? '(Listo ✓)' : '(No detectado)'}</option>
+                <option value="virtualbox" ${chosenPref === 'virtualbox' ? 'selected' : ''}>Oracle VirtualBox ${vboxOk ? '(Listo ✓)' : '(No detectado)'}</option>
+              </select>
+            </div>
+          </div>
           <div class="row" style="margin-bottom:12px">
-            <span class="badge ${vboxOk ? 'ok' : 'warn'}">VirtualBox: ${vboxOk ? esc(hw.vboxVersion || 'Detectado') : 'No instalado'}</span>
-            <span class="badge ${hw.effectiveAdbPath ? 'ok' : 'warn'}">ADB: ${hw.effectiveAdbPath ? 'Listo' : 'Opcional (recomendado para root)'}</span>
+            <span class="badge ${vmwareOk ? 'ok' : ''}">VMware: ${vmwareOk ? esc(hw.vmwareVersion || 'Detectado') : 'No detectado'}</span>
+            <span class="badge ${vboxOk ? 'ok' : ''}">VirtualBox: ${vboxOk ? esc(hw.vboxVersion || 'Detectado') : 'No detectado'}</span>
+            <span class="badge ${hw.effectiveAdbPath ? 'ok' : 'warn'}">ADB: ${hw.effectiveAdbPath ? 'Listo' : 'Opcional (para root)'}</span>
             <span class="badge ${hw.virtualization.supported ? 'ok' : 'warn'}">${esc(hw.virtualization.label)}</span>
           </div>
-          ${!vboxOk ? `
+          ${resolvedEngine === 'vmware' ? `
+            <div class="callout ok">
+              VMware está listo (<code>${esc(hw.effectiveVmrunPath)}</code>). Las VMs se iniciarán en segundo plano (<code>nogui</code>) y podrás controlarlas desde NEXUS Desktop.
+            </div>
+            ${missingVdisk ? '<div class="callout">Aviso: no se detectó <code>vmware-vdiskmanager.exe</code>. Si usas VMware Player, indica su ruta en <strong>Configuración</strong> o usa VirtualBox para crear discos automáticamente.</div>' : ''}
+          ` : resolvedEngine === 'virtualbox' ? `
+            <div class="callout ok">Oracle VirtualBox está listo en <strong>${esc(hw.effectiveVboxPath)}</strong>. Puedes continuar al siguiente paso.</div>
+          ` : chosenPref === 'vmware' ? `
+            <div class="callout">No se detectó <code>vmrun.exe</code>. Asegúrate de tener VMware Workstation instalado o define la ruta manualmente en <strong>Configuración</strong>.</div>
+          ` : ''}
+          ${showVboxDownloader ? `
             <div class="callout">
-              Descarga e instala VirtualBox desde el servidor oficial de Oracle (<strong>download.virtualbox.org</strong>) con verificación automática de SHA-256.
+              Descarga e instala Oracle VirtualBox desde el servidor oficial (<strong>download.virtualbox.org</strong>) con verificación automática de SHA-256.
             </div>
             <div class="row">
               <button class="btn" id="wizDlVbox">Descargar VirtualBox oficial</button>
               <button class="btn secondary" id="wizOpenVboxWeb">Abrir virtualbox.org/wiki/Downloads</button>
               <button class="btn secondary" id="wizRefresh">Ya lo instalé, refrescar</button>
             </div>
-            ${renderProgressBar(progressMap['virtualbox-windowsExe'])}
+            ${renderProgressBar('virtualbox-windowsExe', progressMap['virtualbox-windowsExe'])}
           ` : `
-            <div class="callout ok">Oracle VirtualBox está listo en <strong>${esc(hw.effectiveVboxPath)}</strong>. Puedes continuar al siguiente paso.</div>
+            <div class="row" style="margin-top:8px">
+              <button class="btn secondary sm" id="wizRefresh">Refrescar detección</button>
+            </div>
           `}
           <div class="row" style="margin-top:18px; justify-content:flex-end">
             <button class="btn" id="wizNext1">Continuar a Android VM →</button>
@@ -168,15 +239,19 @@ window.NEXUS_VIEWS = (() => {
             </div>
             <div><label>RAM (MB)</label><input id="wizRam" type="number" min="1024" value="${esc(wizard.ramMb)}" /></div>
             <div><label>Núcleos CPU</label><input id="wizCpu" type="number" min="1" max="${hw.cpuCores}" value="${esc(wizard.cpuCores)}" /></div>
-            <div><label>Disco virtual VDI (GB)</label><input id="wizDisk" type="number" min="8" value="${esc(wizard.diskGb)}" /></div>
-            <div><label>Puerto ADB local (NAT)</label><input id="wizAdbPort" type="number" min="1024" max="65535" value="${esc(wizard.adbPort)}" /></div>
+            <div><label>Disco virtual ${diskExt} (GB)</label><input id="wizDisk" type="number" min="8" value="${esc(wizard.diskGb)}" /></div>
+            <div><label>${resolvedEngine === 'vmware' ? 'Puerto ADB de referencia' : 'Puerto ADB local (NAT)'}</label><input id="wizAdbPort" type="number" min="1024" max="65535" value="${esc(wizard.adbPort)}" /></div>
             <div><label>Resolución de pantalla</label>
               <select id="wizRes">
                 ${['1024x600', '1280x720', '1600x900', '1920x1080'].map((r) => `<option ${wizard.resolution === r ? 'selected' : ''}>${r}</option>`).join('')}
               </select>
             </div>
           </div>
-          <div class="row" style="margin-top:14px">
+          <label class="check-row" style="margin-top:12px">
+            <input id="wizRunBg" type="checkbox" ${wizard.runInBackground !== false ? 'checked' : ''} />
+            Ejecutar en segundo plano (${resolvedEngine === 'vmware' ? 'vmrun nogui' : 'VBoxHeadless'}) y controlar desde NEXUS Desktop
+          </label>
+          <div class="row" style="margin-top:12px">
             <button type="button" class="btn secondary" id="wizPickIso">Seleccionar ISO Android local</button>
             <span class="mono">${wizard.isoPath ? esc(wizard.isoPath) : 'Sin ISO seleccionada (puedes añadirla después)'}</span>
           </div>
@@ -189,7 +264,7 @@ window.NEXUS_VIEWS = (() => {
       body = `
         <div class="card">
           <h2>Paso 3 · NEXUS Launcher (${esc(state.latestReleaseTag)})</h2>
-          <p class="subtitle">Al iniciar Android en VirtualBox, NEXUS Desktop descargará o usará tu APK, activará root dentro de la VM y reemplazará el launcher por defecto de forma reversible.</p>
+          <p class="subtitle">Al iniciar Android en ${esc(engineLabel(resolvedEngine))}, NEXUS Desktop descargará o usará tu APK, activará root dentro de la VM y reemplazará el launcher por defecto de forma reversible.</p>
           <div class="form-grid">
             <div>
               <label>Canal de GitHub Releases</label>
@@ -214,7 +289,7 @@ window.NEXUS_VIEWS = (() => {
             <button class="btn ghost" id="wizOpenRelease">Ver ${esc(state.latestReleaseTag)}</button>
           </div>
           <div class="mono" style="margin-top:8px">${ctx.selectedApkPath ? `APK seleccionado: ${esc(ctx.selectedApkPath)}` : 'Opcional: se puede descargar automáticamente en la pestaña Launcher (Root).'}</div>
-          ${renderProgressBar(progressMap['nexus-launcher-apk'])}
+          ${renderProgressBar('nexus-launcher-apk', progressMap['nexus-launcher-apk'])}
           <label class="check-row"><input id="wizAutoProv" type="checkbox" ${wizard.autoProvisionOnInstall ? 'checked' : ''} /> Abrir automáticamente el aprovisionador de NEXUS Launcher al crear la VM</label>
           <div class="between" style="margin-top:18px">
             <button class="btn secondary" id="wizPrev3">← Atrás</button>
@@ -222,29 +297,37 @@ window.NEXUS_VIEWS = (() => {
           </div>
         </div>`;
     } else {
+      const targetEngineName = resolvedEngine === 'vmware'
+        ? `VMware Workstation/Player (.vmx / .vmdk)${hw.vmwareVersion ? ` v${hw.vmwareVersion}` : ''}`
+        : resolvedEngine === 'virtualbox'
+          ? `Oracle VirtualBox (.vdi)${hw.vboxVersion ? ` v${hw.vboxVersion}` : ''}`
+          : 'Sin hipervisor disponible';
+
       body = `
         <div class="card">
           <h2>Paso 4 · Resumen de instalación</h2>
-          <p class="subtitle">Todo listo para registrar tu máquina virtual en Oracle VirtualBox y completar el asistente integrado de NEXUS Desktop.</p>
+          <p class="subtitle">Todo listo para crear tu máquina virtual en <strong>${esc(engineLabel(resolvedEngine))}</strong> y completar el asistente integrado de NEXUS Desktop.</p>
           <div class="step-list">
-            <div class="step-item"><span><strong>Hipervisor</strong></span><span class="badge info">Oracle VirtualBox ${esc(hw.vboxVersion || '(no detectado)')}</span></div>
+            <div class="step-item"><span><strong>Hipervisor</strong></span><span class="badge ${engineReady ? 'ok' : 'warn'}">${esc(targetEngineName)}</span></div>
             <div class="step-item"><span><strong>Nombre de VM</strong></span><span class="mono">${esc(wizard.vmName)}</span></div>
-            <div class="step-item"><span><strong>Recursos</strong></span><span class="mono">${wizard.ramMb} MB RAM · ${wizard.cpuCores} CPU · ${wizard.diskGb} GB VDI · ${esc(wizard.resolution)}</span></div>
-            <div class="step-item"><span><strong>Red / ADB</strong></span><span class="mono">NAT 127.0.0.1:${esc(wizard.adbPort)} → 5555</span></div>
+            <div class="step-item"><span><strong>Recursos</strong></span><span class="mono">${wizard.ramMb} MB RAM · ${wizard.cpuCores} CPU · ${wizard.diskGb} GB ${diskExt} · ${esc(wizard.resolution)}</span></div>
+            <div class="step-item"><span><strong>Modo de ejecución</strong></span><span class="badge info">${wizard.runInBackground !== false ? 'Segundo plano (nogui / headless)' : 'Con ventana gráfica'}</span></div>
+            <div class="step-item"><span><strong>Red / ADB</strong></span><span class="mono">${resolvedEngine === 'vmware' ? `NAT (IP detectada con vmrun · puerto ${esc(wizard.adbPort)})` : `NAT 127.0.0.1:${esc(wizard.adbPort)} → 5555`}</span></div>
             <div class="step-item"><span><strong>ISO Android</strong></span><span class="mono">${wizard.isoPath ? esc(wizard.isoPath) : 'Ninguna adjunta aún'}</span></div>
             <div class="step-item"><span><strong>Cambio de launcher</strong></span><span class="badge ok">${esc(wizard.replaceStockMode)}</span></div>
           </div>
-          ${!vboxOk ? '<div class="callout">Instala primero Oracle VirtualBox en el Paso 1 para poder crear la VM automáticamente.</div>' : ''}
+          ${!engineReady ? '<div class="callout">Selecciona o instala un hipervisor válido (VMware o Oracle VirtualBox) en el Paso 1 para poder crear la VM.</div>' : ''}
+          ${missingVdisk ? '<div class="callout">Falta <code>vmware-vdiskmanager.exe</code> para crear el disco .vmdk. Define su ruta en Configuración o cambia a VirtualBox en el Paso 1.</div>' : ''}
           <div class="between" style="margin-top:18px">
             <button class="btn secondary" id="wizPrev4">← Atrás</button>
-            <button class="btn" id="wizFinishBtn" ${!vboxOk ? 'disabled' : ''}>Crear VM en VirtualBox y finalizar</button>
+            <button class="btn" id="wizFinishBtn" ${(!engineReady || missingVdisk) ? 'disabled' : ''}>Crear VM en ${esc(engineLabel(resolvedEngine))} y finalizar</button>
           </div>
         </div>`;
     }
 
     return `
       <h1>Asistente de instalación NEXUS</h1>
-      <p class="subtitle">Instalador interactivo integrado de NEXUS Desktop + Oracle VirtualBox.</p>
+      <p class="subtitle">Instalador interactivo integrado de NEXUS Desktop para VMware y Oracle VirtualBox.</p>
       ${stepperHtml}
       ${body}`;
   }
@@ -252,15 +335,36 @@ window.NEXUS_VIEWS = (() => {
   function renderVirtualBoxHub(ctx) {
     const { state, vboxRelease, lastVboxExePath, lastExtPackPath, progressMap } = ctx;
     const hw = state.hardware;
+    const vmwareOk = Boolean(hw.effectiveVmrunPath);
     const vboxOk = Boolean(hw.effectiveVboxPath);
 
     return `
-      <h1>Motor Oracle VirtualBox</h1>
-      <p class="subtitle">NEXUS Desktop utiliza exclusivamente Oracle VirtualBox. Aquí puedes detectar, descargar con verificación SHA-256 oficial, instalar y abrir VirtualBox.</p>
+      <h1>Motores de virtualización</h1>
+      <p class="subtitle">NEXUS Desktop soporta <strong>VMware Workstation / Player</strong> y <strong>Oracle VirtualBox</strong>. Usa solo el que prefieras: si ya tienes VMware, no necesitas instalar VirtualBox.</p>
+
+      <div class="card">
+        <div class="between" style="margin-bottom:8px">
+          <div>
+            <h3>VMware Workstation / Player <span class="badge ${vmwareOk ? 'ok' : ''}" style="margin-left:6px">${vmwareOk ? 'Detectado' : 'No detectado'}</span> ${hw.vmwareVersion ? `<span class="badge info">v${esc(hw.vmwareVersion)}</span>` : ''}</h3>
+            <p class="subtitle" style="margin:4px 0 0">Crea VMs <code>.vmx/.vmdk</code> y las arranca en segundo plano con <code>vmrun start &lt;vmx&gt; nogui</code> para controlarlas desde esta app.</p>
+          </div>
+          <div class="row">
+            <button class="btn secondary sm" id="vmwareRefreshBtn">Refrescar</button>
+            ${hw.effectiveVmwareGuiPath ? '<button class="btn sm" id="vmwareOpenGuiBtn">Abrir VMware</button>' : ''}
+          </div>
+        </div>
+        <div class="mono">vmrun: ${hw.effectiveVmrunPath ? esc(hw.effectiveVmrunPath) : 'No encontrado'}</div>
+        <div class="mono" style="margin-top:4px">vmware-vdiskmanager: ${hw.effectiveVdiskPath ? esc(hw.effectiveVdiskPath) : 'No encontrado (requerido para crear discos .vmdk nuevos)'}</div>
+        <div class="mono" style="margin-top:4px">GUI / producto: ${hw.effectiveVmwareGuiPath ? `${esc(hw.effectiveVmwareGuiPath)} (${esc(hw.vmwareProduct || 'ws')})` : 'No detectado'}</div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn ghost sm" id="vmwareSettingsBtn">Configurar rutas VMware</button>
+          <button class="btn ghost sm" data-ext="https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion">Sitio oficial VMware ↗</button>
+        </div>
+      </div>
 
       <div class="grid-2">
         <div class="card">
-          <h3>Estado local</h3>
+          <h3>Oracle VirtualBox (alternativa)</h3>
           <div class="row" style="margin:8px 0 12px">
             <span class="badge ${vboxOk ? 'ok' : 'warn'}">${vboxOk ? 'Instalado' : 'No detectado'}</span>
             ${hw.vboxVersion ? `<span class="badge info">v${esc(hw.vboxVersion)}</span>` : ''}
@@ -276,7 +380,7 @@ window.NEXUS_VIEWS = (() => {
         </div>
 
         <div class="card">
-          <h3>Última versión oficial (Oracle)</h3>
+          <h3>Última versión oficial (Oracle VirtualBox)</h3>
           <p class="subtitle" style="margin-bottom:10px">Consulta en vivo <code>LATEST-STABLE.TXT</code> y <code>SHA256SUMS</code> directamente desde <code>download.virtualbox.org</code>.</p>
           <button class="btn sm" id="vboxCheckLatestBtn">Consultar última versión oficial</button>
           ${vboxRelease ? `
@@ -290,14 +394,14 @@ window.NEXUS_VIEWS = (() => {
       </div>
 
       <div class="card">
-        <h3>Descargar e instalar componentes oficiales</h3>
+        <h3>Descargar e instalar Oracle VirtualBox (opcional)</h3>
         <div class="row">
           <button class="btn" id="vboxDlExeBtn">Descargar VirtualBox Windows (.exe)</button>
           ${lastVboxExePath ? '<button class="btn secondary" id="vboxRunExeBtn">Ejecutar instalador descargado</button>' : ''}
           <button class="btn secondary" id="vboxDlExtBtn">Descargar Extension Pack (.vbox-extpack)</button>
         </div>
-        ${renderProgressBar(progressMap['virtualbox-windowsExe'])}
-        ${renderProgressBar(progressMap['virtualbox-extPack'])}
+        ${renderProgressBar('virtualbox-windowsExe', progressMap['virtualbox-windowsExe'])}
+        ${renderProgressBar('virtualbox-extPack', progressMap['virtualbox-extPack'])}
         ${lastVboxExePath ? `<div class="mono" style="margin-top:8px">Instalador listo: ${esc(lastVboxExePath)}</div>` : ''}
         ${lastExtPackPath ? `
           <div class="snap-panel">
@@ -308,7 +412,7 @@ window.NEXUS_VIEWS = (() => {
       </div>
 
       <div class="callout info">
-        <strong>Créditos:</strong> Oracle VM VirtualBox es desarrollado por Oracle Corporation. El instalador oficial se obtiene directamente desde <strong>https://www.virtualbox.org/wiki/Downloads</strong> y se valida por SHA-256 antes de ejecutarse.
+        <strong>Créditos:</strong> VMware Workstation/Player es marca registrada de Broadcom/VMware. Oracle VM VirtualBox es desarrollado por Oracle Corporation y se verifica por SHA-256 antes de ejecutarse.
       </div>`;
   }
 
@@ -317,47 +421,63 @@ window.NEXUS_VIEWS = (() => {
     return `
       <div class="between" style="margin-bottom:14px">
         <div>
-          <h1>Máquinas virtuales (VirtualBox)</h1>
-          <p class="subtitle" style="margin-bottom:0">Gestiona tus dispositivos Android virtuales, snapshots, energía y aprovisionamiento de NEXUS Launcher.</p>
+          <h1>Máquinas virtuales</h1>
+          <p class="subtitle" style="margin-bottom:0">Inicia tus VMs Android en segundo plano (nogui / headless) o con ventana, gestiona energía, snapshots y aprovisionamiento de NEXUS Launcher.</p>
         </div>
         <button class="btn" id="vmsNewBtn">+ Nueva VM Android</button>
       </div>
       ${state.vms.length === 0 ? `
         <div class="card">
           <h3>Sin máquinas virtuales todavía</h3>
-          <p class="subtitle">Usa el Asistente NEXUS para crear tu primera máquina virtual Android en Oracle VirtualBox.</p>
+          <p class="subtitle">Usa el Asistente NEXUS para crear tu primera máquina virtual Android en VMware o Oracle VirtualBox.</p>
           <button class="btn sm" id="vmsEmptyWizard">Ir al Asistente NEXUS</button>
-        </div>` : state.vms.map((vm) => `
+        </div>` : state.vms.map((vm) => {
+        const isVmware = vm.hypervisor === 'vmware';
+        const diskExt = isVmware ? 'VMDK' : 'VDI';
+        const statusLabel = vm.status === 'running' ? 'En ejecución' : vm.status === 'paused' ? 'Suspendida' : 'Detenida';
+        const statusCls = vm.status === 'running' ? 'ok' : vm.status === 'paused' ? 'warn' : '';
+        const controls = vm.status === 'running'
+          ? `<button class="btn secondary sm" data-pause="${esc(vm.id)}">${isVmware ? 'Suspender' : 'Pausar'}</button>
+             <button class="btn secondary sm" data-reset="${esc(vm.id)}">Reiniciar</button>
+             <button class="btn secondary sm" data-vm-gui="${esc(vm.id)}">Abrir ventana</button>
+             ${isVmware ? `<button class="btn secondary sm" data-guest-ip="${esc(vm.id)}">IP ADB</button>` : ''}
+             <button class="btn secondary sm" data-stop="${esc(vm.id)}">Apagar</button>
+             <button class="btn danger sm" data-force="${esc(vm.id)}">Forzar</button>`
+          : vm.status === 'paused'
+            ? `<button class="btn sm" data-resume-bg="${esc(vm.id)}">Reanudar (2º plano)</button>
+               <button class="btn secondary sm" data-resume-gui="${esc(vm.id)}">Con ventana</button>
+               <button class="btn secondary sm" data-stop="${esc(vm.id)}">Apagar</button>
+               <button class="btn danger sm" data-force="${esc(vm.id)}">Forzar</button>`
+            : `<button class="btn sm" data-start-bg="${esc(vm.id)}">Iniciar (2º plano)</button>
+               <button class="btn secondary sm" data-start-gui="${esc(vm.id)}">Con ventana</button>
+               <button class="btn secondary sm" data-iso="${esc(vm.id)}">Arrancar ISO</button>`;
+
+        return `
         <div class="card">
-          <div class="between">
+          <div class="between" style="flex-wrap:wrap; gap:10px">
             <div>
               <div class="row">
                 <strong>${esc(vm.name)}</strong>
-                <span class="badge ${vm.status === 'running' ? 'ok' : ''}">${vm.status === 'running' ? 'En ejecución' : 'Detenida'}</span>
-                <span class="badge info">VirtualBox</span>
+                <span class="badge ${statusCls}">${statusLabel}</span>
+                <span class="badge info">${isVmware ? 'VMware' : 'VirtualBox'}</span>
+                ${vm.runInBackground !== false ? '<span class="badge">2º plano</span>' : ''}
                 ${vm.nexusProvisioned ? '<span class="badge ok">NEXUS instalado</span>' : ''}
               </div>
-              <div class="mono" style="margin-top:6px">Android ${esc(vm.androidVersion)} · ${esc(vm.architecture)} · ${vm.ramMb} MB RAM · ${vm.cpuCores} CPU · ${vm.diskGb} GB VDI · ${esc(vm.resolution || '1280x720')} · ADB :${esc(vm.adbPort || 5555)}</div>
+              <div class="mono" style="margin-top:6px">Android ${esc(vm.androidVersion)} · ${esc(vm.architecture)} · ${vm.ramMb} MB RAM · ${vm.cpuCores} CPU · ${vm.diskGb} GB ${diskExt} · ${esc(vm.resolution || '1280x720')} · ${isVmware ? (vm.guestIp ? `IP ${esc(vm.guestIp)}:5555` : `ADB :${esc(vm.adbPort || 5555)}`) : `ADB :${esc(vm.adbPort || 5555)}`}</div>
               ${vm.stockLauncherPackage ? `<div class="mono" style="margin-top:3px">Launcher anterior guardado: ${esc(vm.stockLauncherPackage)} (${esc(vm.replaceStockMode)})</div>` : ''}
             </div>
             <div class="row">
-              ${vm.status === 'running'
-                ? `<button class="btn secondary sm" data-pause="${esc(vm.id)}">Pausar</button>
-                   <button class="btn secondary sm" data-resume="${esc(vm.id)}">Reanudar</button>
-                   <button class="btn secondary sm" data-stop="${esc(vm.id)}">Apagar</button>
-                   <button class="btn danger sm" data-force="${esc(vm.id)}">Forzar</button>`
-                : `<button class="btn sm" data-start="${esc(vm.id)}">Iniciar</button>
-                   <button class="btn secondary sm" data-iso="${esc(vm.id)}">Arrancar ISO</button>`}
+              ${controls}
               <button class="btn secondary sm" data-snaps="${esc(vm.id)}">Snapshots</button>
               <button class="btn secondary sm" data-prov="${esc(vm.id)}">Launcher (Root)</button>
               <button class="btn ghost sm" data-folder="${esc(vm.id)}">Carpeta</button>
-              <button class="btn danger sm" data-del="${esc(vm.id)}" data-name="${esc(vm.name)}">Eliminar</button>
+              <button class="btn danger sm" data-del="${esc(vm.id)}" data-name="${esc(vm.name)}" data-hv="${esc(vm.hypervisor)}">Eliminar</button>
             </div>
           </div>
           ${activeSnapVmId === vm.id ? `
             <div class="snap-panel">
               <div class="between" style="margin-bottom:8px">
-                <h3>Snapshots de ${esc(vm.name)}</h3>
+                <h3>Snapshots (${isVmware ? 'VMware' : 'VirtualBox'}) de ${esc(vm.name)}</h3>
                 <button class="btn ghost sm" id="closeSnapsBtn">Cerrar</button>
               </div>
               <div class="row">
@@ -375,33 +495,38 @@ window.NEXUS_VIEWS = (() => {
                   </div>`).join('') : '<div class="mono">No hay snapshots creados en esta VM todavía.</div>'}
               </div>
             </div>` : ''}
-        </div>`).join('')}`;
+        </div>`;
+      }).join('')}`;
   }
 
   function renderProvision(ctx) {
     const { state, selectedProvisionVmId, selectedApkPath, provisionSteps, progressMap, adbOutput } = ctx;
     const activeVm = state.vms.find((v) => v.id === selectedProvisionVmId) || null;
-    const defaultSerial = activeVm ? `127.0.0.1:${activeVm.adbPort || 5555}` : '127.0.0.1:5555';
+    const isVmware = activeVm?.hypervisor === 'vmware';
+    const defaultSerial = activeVm
+      ? (isVmware && activeVm.guestIp ? `${activeVm.guestIp}:5555` : `127.0.0.1:${activeVm.adbPort || 5555}`)
+      : '127.0.0.1:5555';
 
     return `
       <h1>Aprovisionar NEXUS Launcher (Root en VM)</h1>
-      <p class="subtitle">Descarga el APK oficial desde GitHub Releases (última: <strong>${esc(state.latestReleaseTag)}</strong>), activa root dentro de tu VM VirtualBox e instala NEXUS Launcher como pantalla principal.</p>
+      <p class="subtitle">Descarga el APK oficial desde GitHub Releases (última: <strong>${esc(state.latestReleaseTag)}</strong>), activa root dentro de tu VM (VMware / VirtualBox) e instala NEXUS Launcher como pantalla principal.</p>
       <div class="callout">
         <strong>Seguridad:</strong> los permisos de root se aplican únicamente dentro de la máquina virtual Android seleccionada (nunca en tu Windows). NEXUS guarda el launcher anterior para poder restaurarlo.
       </div>
 
       <div class="grid-2">
         <div class="card">
-          <h3>1. VM VirtualBox / ADB</h3>
+          <h3>1. VM / Conexión ADB</h3>
           <label>Máquina virtual registrada</label>
           <select id="provVm">
             <option value="">Conexión manual ADB</option>
-            ${state.vms.map((vm) => `<option value="${esc(vm.id)}" ${vm.id === selectedProvisionVmId ? 'selected' : ''}>${esc(vm.name)} (Android ${esc(vm.androidVersion)} · :${esc(vm.adbPort || 5555)})</option>`).join('')}
+            ${state.vms.map((vm) => `<option value="${esc(vm.id)}" ${vm.id === selectedProvisionVmId ? 'selected' : ''}>${esc(vm.name)} [${vm.hypervisor === 'vmware' ? 'VMware' : 'VBox'}] (Android ${esc(vm.androidVersion)} · ${vm.hypervisor === 'vmware' && vm.guestIp ? esc(vm.guestIp) : `:${esc(vm.adbPort || 5555)}`})</option>`).join('')}
           </select>
           <label>Dirección / serial ADB</label>
           <div class="row">
             <input id="provSerial" value="${esc(defaultSerial)}" style="max-width:220px" />
             <button class="btn secondary sm" id="btnListAdb" type="button">Detectar ADB</button>
+            ${isVmware ? '<button class="btn secondary sm" id="btnDetectVmwareIp" type="button">IP VMware</button>' : ''}
           </div>
           <div class="row" style="margin-top:12px">
             <button class="btn ghost sm" data-adb-act="home">Inicio</button>
@@ -428,7 +553,7 @@ window.NEXUS_VIEWS = (() => {
             <button class="btn ghost sm" id="btnInstallAnyApk" type="button">Instalar cualquier APK</button>
           </div>
           <div id="apkStatus" class="mono" style="margin-top:10px">${selectedApkPath ? `APK listo: ${esc(selectedApkPath)}` : 'Ningún APK seleccionado todavía (se descargará automáticamente al ejecutar).'}</div>
-          ${renderProgressBar(progressMap['nexus-launcher-apk'])}
+          ${renderProgressBar('nexus-launcher-apk', progressMap['nexus-launcher-apk'])}
         </div>
       </div>
 
@@ -441,7 +566,7 @@ window.NEXUS_VIEWS = (() => {
           <option value="uninstall_user0" ${(activeVm?.replaceStockMode || state.settings.stockLauncherAction) === 'uninstall_user0' ? 'selected' : ''}>Desinstalar launcher por defecto para usuario 0 (root)</option>
           <option value="keep" ${(activeVm?.replaceStockMode || state.settings.stockLauncherAction) === 'keep' ? 'selected' : ''}>Conservar ambos y solo establecer NEXUS como inicio</option>
         </select>
-        <label class="check-row"><input id="provConfirm" type="checkbox" /> Confirmo que deseo instalar NEXUS Launcher y reemplazar el launcher por defecto dentro de esta VM VirtualBox.</label>
+        <label class="check-row"><input id="provConfirm" type="checkbox" /> Confirmo que deseo instalar NEXUS Launcher y reemplazar el launcher por defecto dentro de esta VM.</label>
         <div class="row" style="margin-top:14px">
           <button class="btn" id="btnRunProvision" type="button">Instalar y cambiar launcher ahora</button>
           ${activeVm?.stockLauncherPackage ? `<button class="btn secondary" id="btnRestoreStock" type="button">Restaurar ${esc(activeVm.stockLauncherPackage)}</button>` : ''}
@@ -492,10 +617,10 @@ window.NEXUS_VIEWS = (() => {
           <div class="seg-vms" style="width:${pct(s.vmsBytes)}" title="VMs"></div>
           <div class="seg-isos" style="width:${pct(s.isosBytes)}" title="ISOs"></div>
           <div class="seg-apks" style="width:${pct(s.apksBytes)}" title="APKs"></div>
-          <div class="seg-vbox" style="width:${pct(s.vboxBytes)}" title="VirtualBox"></div>
+          <div class="seg-vbox" style="width:${pct(s.vboxBytes)}" title="Instaladores"></div>
         </div>
         <div class="grid">
-          <div class="card compact"><small>Discos VDI (VMs)</small><div class="kpi">${fmtBytes(s.vmsBytes)}</div></div>
+          <div class="card compact"><small>Discos VMDK/VDI (VMs)</small><div class="kpi">${fmtBytes(s.vmsBytes)}</div></div>
           <div class="card compact"><small>Imágenes ISO</small><div class="kpi">${fmtBytes(s.isosBytes)}</div></div>
           <div class="card compact"><small>APKs descargados</small><div class="kpi">${fmtBytes(s.apksBytes)}</div></div>
           <div class="card compact"><small>Instaladores VirtualBox</small><div class="kpi">${fmtBytes(s.vboxBytes)}</div></div>
@@ -505,6 +630,7 @@ window.NEXUS_VIEWS = (() => {
 
   function renderSystem(ctx) {
     const hw = ctx.state.hardware;
+    const active = engineLabel(hw.activeHypervisor);
     return `
       <div class="between" style="margin-bottom:14px">
         <h1>Información del sistema</h1>
@@ -516,8 +642,8 @@ window.NEXUS_VIEWS = (() => {
           <div class="mono">SO: ${esc(hw.platform)} ${esc(hw.osRelease)} (${esc(hw.arch)})<br>CPU: ${esc(hw.cpuModel)} (${hw.cpuCores} hilos)<br>RAM total: ${hw.totalRamMb} MB · Libre: ${hw.freeRamMb} MB<br>Disco libre: ${hw.freeDiskGb ?? 'N/D'} GB<br>Virtualización: ${esc(hw.virtualization.label)}</div>
         </div>
         <div class="card">
-          <h3>Herramientas NEXUS</h3>
-          <div class="mono">Motor único: Oracle VirtualBox<br>Versión VirtualBox: ${hw.vboxVersion ? esc(hw.vboxVersion) : 'No detectada'}<br>VBoxManage: ${hw.effectiveVboxPath ? esc(hw.effectiveVboxPath) : 'No detectado'}<br>ADB: ${hw.effectiveAdbPath ? esc(hw.effectiveAdbPath) : 'No detectado'}<br>Extension Packs: ${hw.vboxExtPacks?.length || 0}</div>
+          <h3>Motores y herramientas</h3>
+          <div class="mono">Motor activo: ${esc(active)}<br>VMware vmrun: ${hw.effectiveVmrunPath ? esc(hw.effectiveVmrunPath) : 'No detectado'}${hw.vmwareVersion ? ` (v${esc(hw.vmwareVersion)})` : ''}<br>VMware vdiskmanager: ${hw.effectiveVdiskPath ? esc(hw.effectiveVdiskPath) : 'No detectado'}<br>VirtualBox: ${hw.effectiveVboxPath ? esc(hw.effectiveVboxPath) : 'No detectado'}${hw.vboxVersion ? ` (v${esc(hw.vboxVersion)})` : ''}<br>ADB: ${hw.effectiveAdbPath ? esc(hw.effectiveAdbPath) : 'No detectado'}<br>Extension Packs VBox: ${hw.vboxExtPacks?.length || 0}</div>
         </div>
       </div>`;
   }
@@ -579,12 +705,24 @@ window.NEXUS_VIEWS = (() => {
         <div class="form-grid">
           <div><label>Tema</label><select id="cfgTheme"><option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>Oscuro</option><option value="light" ${s.theme === 'light' ? 'selected' : ''}>Claro</option></select></div>
           <div><label>Idioma</label><select id="cfgLang"><option value="es" ${s.language === 'es' ? 'selected' : ''}>Español</option><option value="en" ${s.language === 'en' ? 'selected' : ''}>English</option></select></div>
-          <div><label>Motor de virtualización</label><input value="Oracle VirtualBox (exclusivo)" disabled /></div>
+          <div><label>Motor de virtualización preferido</label>
+            <select id="cfgHypervisor">
+              <option value="auto" ${(s.defaultHypervisor || 'auto') === 'auto' ? 'selected' : ''}>Automático (prioriza VMware si existe)</option>
+              <option value="vmware" ${s.defaultHypervisor === 'vmware' ? 'selected' : ''}>VMware Workstation / Player</option>
+              <option value="virtualbox" ${s.defaultHypervisor === 'virtualbox' ? 'selected' : ''}>Oracle VirtualBox</option>
+            </select>
+          </div>
           <div><label>Acción sobre launcher por defecto</label><select id="cfgStockAction"><option value="disable" ${s.stockLauncherAction === 'disable' ? 'selected' : ''}>Desactivar (reversible)</option><option value="uninstall_user0" ${s.stockLauncherAction === 'uninstall_user0' ? 'selected' : ''}>Desinstalar (usuario 0, root)</option><option value="keep" ${s.stockLauncherAction === 'keep' ? 'selected' : ''}>Conservar ambos</option></select></div>
+          <div><label>Ruta personalizada de vmrun.exe (VMware)</label><input id="cfgVmrunPath" value="${esc(s.vmwareVmrunPath || '')}" placeholder="Detección automática" /></div>
+          <div><label>Ruta personalizada de vmware-vdiskmanager.exe</label><input id="cfgVdiskPath" value="${esc(s.vmwareVdiskPath || '')}" placeholder="Detección automática" /></div>
           <div><label>Ruta personalizada de VBoxManage.exe</label><input id="cfgVboxPath" value="${esc(s.vboxManagePath || '')}" placeholder="Detección automática" /></div>
           <div><label>Ruta personalizada de adb.exe</label><input id="cfgAdbPath" value="${esc(s.adbPath || '')}" placeholder="Detección automática" /></div>
           <div><label>URL de NEXUS Search Backend</label><input id="cfgSearch" value="${esc(s.searchBackendUrl || '')}" /></div>
         </div>
+        <label class="check-row" style="margin-top:12px">
+          <input id="cfgKeepBg" type="checkbox" ${s.keepVmsInBackground !== false ? 'checked' : ''} />
+          Ejecutar VMs en segundo plano por defecto (nogui / headless)
+        </label>
         <div class="row" style="margin-top:18px">
           <button class="btn" id="saveCfg">Guardar cambios</button>
           <button class="btn secondary" id="reopenWizardBtn">Abrir Asistente NEXUS</button>
@@ -600,7 +738,7 @@ window.NEXUS_VIEWS = (() => {
         <div>
           <div class="hero-tag">● Reconocimientos y Licencias</div>
           <h1>Créditos de NEXUS Desktop</h1>
-          <p>Gracias a los proyectos de código abierto y tecnologías oficiales que hacen posible ejecutar Android con NEXUS Launcher sobre Oracle VirtualBox en Windows.</p>
+          <p>Gracias a los proyectos de código abierto y tecnologías oficiales que hacen posible ejecutar Android con NEXUS Launcher sobre VMware Workstation/Player u Oracle VirtualBox en Windows.</p>
         </div>
         <div class="row">
           <button class="btn" id="credOpenRelease">Release ${esc(state.latestReleaseTag)} ↗</button>
@@ -625,14 +763,17 @@ window.NEXUS_VIEWS = (() => {
       </div>
       <div class="card">
         <h3>Aviso sobre marcas registradas</h3>
-        <div class="mono">Oracle y VirtualBox son marcas registradas de Oracle Corporation. Android es una marca registrada de Google LLC. NEXUS Desktop se distribuye como administrador independiente para facilitar la creación de máquinas virtuales Android y la instalación de NEXUS Launcher.</div>
+        <div class="mono">VMware y VMware Workstation son marcas registradas de Broadcom / VMware. Oracle y VirtualBox son marcas registradas de Oracle Corporation. Android es una marca registrada de Google LLC. NEXUS Desktop se distribuye como administrador independiente para facilitar la creación de máquinas virtuales Android y la instalación de NEXUS Launcher.</div>
       </div>`;
   }
 
   return {
     fmtBytes,
     esc,
+    getResolvedEngine,
+    engineLabel,
     renderStepList,
+    renderProgressInner,
     renderDashboard,
     renderInstallerWizard,
     renderVirtualBoxHub,

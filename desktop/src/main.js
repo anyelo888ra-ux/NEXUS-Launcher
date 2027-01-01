@@ -8,6 +8,7 @@ const { loadImageCatalog, getCompatibleImages, getSupportedMatrix } = require('.
 const { downloadFileWithProgress, verifyChecksum } = require('./core/downloader');
 const { VM_PROFILES, createVmRecord } = require('./core/vmEngine');
 const { VirtualBoxVmManager } = require('./core/vboxEngine');
+const { VmwareVmManager } = require('./core/vmwareEngine');
 const {
   VBOX_DOWNLOADS_PAGE,
   fetchLatestVirtualBoxRelease,
@@ -24,19 +25,58 @@ const {
   installAnyApk,
   runSafeAdbQuickAction
 } = require('./core/launcherProvisioner');
-const { DesktopStore } = require('./core/store');
+const { DesktopStore, normalizeHypervisorPref } = require('./core/store');
 const { REPO_URL, LATEST_RELEASE_TAG, LATEST_RELEASE_URL, checkForUpdates } = require('./core/updater');
 
 let mainWindow = null;
 let store = null;
 const vboxManager = new VirtualBoxVmManager();
+const vmwareManager = new VmwareVmManager();
+const pausedVmIds = new Set();
 const activeDownloads = new Map();
 
+function normFsPath(p) {
+  if (!p) return '';
+  const normalized = path.normalize(String(p));
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
 function getEffectiveBins(hw) {
+  const s = store?.state?.settings || {};
   return {
-    adbBin: store?.state?.settings?.adbPath?.trim() || hw.adbPath || null,
-    vboxBin: store?.state?.settings?.vboxManagePath?.trim() || hw.vboxManagePath || null
+    adbBin: s.adbPath?.trim() || hw.adbPath || null,
+    vboxBin: s.vboxManagePath?.trim() || hw.vboxManagePath || null,
+    vmrunBin: s.vmwareVmrunPath?.trim() || hw.vmwareVmrunPath || null,
+    vdiskBin: s.vmwareVdiskPath?.trim() || hw.vmwareVdiskPath || null,
+    vmwareGuiBin: hw.vmwareGuiPath || null,
+    vmwareProduct: hw.vmwareProduct || 'ws'
   };
+}
+
+function syncManagers(bins) {
+  if (bins.vboxBin) vboxManager.setBinary(bins.vboxBin);
+  vmwareManager.setBinaries({
+    vmrunBin: bins.vmrunBin || undefined,
+    vdiskBin: bins.vdiskBin || null,
+    guiBin: bins.vmwareGuiBin || null,
+    hostType: bins.vmwareProduct || 'ws'
+  });
+}
+
+function resolveEffectiveHypervisor(requested, bins) {
+  const pref = normalizeHypervisorPref(requested || store?.state?.settings?.defaultHypervisor || 'auto');
+  if (pref === 'vmware') return bins.vmrunBin ? 'vmware' : null;
+  if (pref === 'virtualbox') return bins.vboxBin ? 'virtualbox' : null;
+  if (bins.vmrunBin) return 'vmware';
+  if (bins.vboxBin) return 'virtualbox';
+  return null;
+}
+
+function getActiveEngineLabel(bins) {
+  if (bins.vmrunBin && bins.vboxBin) return 'VMware Workstation/Player + Oracle VirtualBox';
+  if (bins.vmrunBin) return 'VMware Workstation/Player';
+  if (bins.vboxBin) return 'Oracle VirtualBox';
+  return 'Ningún hipervisor detectado';
 }
 
 function getCreditsList() {
@@ -49,9 +89,16 @@ function getCreditsList() {
       url: REPO_URL
     },
     {
+      name: 'VMware Workstation / Player',
+      author: 'Broadcom / VMware',
+      role: 'Compatibilidad nativa con VMs .vmx/.vmdk, ejecución en segundo plano (nogui) y snapshots vía vmrun',
+      license: 'Software propietario (uso compatible con instalación local)',
+      url: 'https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion'
+    },
+    {
       name: 'Oracle VM VirtualBox',
       author: 'Oracle Corporation',
-      role: 'Hipervisor oficial utilizado para ejecutar máquinas virtuales Android en Windows',
+      role: 'Hipervisor open-source alternativo compatible para ejecutar máquinas virtuales Android en Windows',
       license: 'GPLv3 (base) · Oracle PUEL (Extension Pack)',
       url: VBOX_DOWNLOADS_PAGE
     },
@@ -112,8 +159,14 @@ function createWindow() {
 async function buildInitialState() {
   const hardware = detectHardware({ targetDir: store.storageDir });
   const bins = getEffectiveBins(hardware);
-  if (bins.vboxBin) vboxManager.setBinary(bins.vboxBin);
-  const runningVboxNames = bins.vboxBin ? await vboxManager.listRunningNames() : [];
+  syncManagers(bins);
+
+  const [runningVboxNames, runningVmxRaw] = await Promise.all([
+    bins.vboxBin ? vboxManager.listRunningNames() : Promise.resolve([]),
+    bins.vmrunBin ? vmwareManager.listRunningVmxPaths() : Promise.resolve([])
+  ]);
+  const runningVmxSet = new Set(runningVmxRaw.map(normFsPath));
+  const activeHypervisor = resolveEffectiveHypervisor(store.state.settings.defaultHypervisor, bins);
 
   const catalog = loadImageCatalog();
   return {
@@ -126,18 +179,32 @@ async function buildInitialState() {
     hardware: {
       ...hardware,
       effectiveAdbPath: bins.adbBin,
-      effectiveVboxPath: bins.vboxBin
+      effectiveVboxPath: bins.vboxBin,
+      effectiveVmrunPath: bins.vmrunBin,
+      effectiveVdiskPath: bins.vdiskBin,
+      effectiveVmwareGuiPath: bins.vmwareGuiBin,
+      activeHypervisor
     },
     catalogPolicy: catalog.policy,
     supportedMatrix: getSupportedMatrix(catalog),
     compatibleImages: getCompatibleImages(catalog, hardware),
     unsupportedCombinations: catalog.unsupportedCombinations || [],
     vmProfiles: VM_PROFILES,
-    vms: store.state.vms.map((vm) => ({
-      ...vm,
-      hypervisor: 'virtualbox',
-      status: runningVboxNames.includes(vm.vboxVmName) ? 'running' : 'stopped'
-    })),
+    vms: store.state.vms.map((vm) => {
+      const hv = vm.hypervisor === 'vmware' ? 'vmware' : 'virtualbox';
+      const isRunning = hv === 'vmware'
+        ? runningVmxSet.has(normFsPath(vm.vmxPath))
+        : runningVboxNames.includes(vm.vboxVmName);
+      let status = 'stopped';
+      if (isRunning) {
+        status = pausedVmIds.has(vm.id) ? 'paused' : 'running';
+      } else if (hv === 'vmware' && pausedVmIds.has(vm.id)) {
+        status = 'paused';
+      } else {
+        pausedVmIds.delete(vm.id);
+      }
+      return { ...vm, hypervisor: hv, status };
+    }),
     settings: store.state.settings,
     downloads: store.state.downloads,
     logs: store.state.logs,
@@ -163,8 +230,11 @@ function registerIpc() {
   ipcMain.handle('nexus:get-initial-state', () => buildInitialState());
   ipcMain.handle('nexus:refresh-hardware', () => buildInitialState());
 
-  ipcMain.handle('nexus:save-settings', (_, patch) => {
-    const safePatch = { ...patch, defaultHypervisor: 'virtualbox' };
+  ipcMain.handle('nexus:save-settings', (_, patch = {}) => {
+    const safePatch = { ...patch };
+    if (patch.defaultHypervisor !== undefined) {
+      safePatch.defaultHypervisor = normalizeHypervisorPref(patch.defaultHypervisor);
+    }
     store.state.settings = { ...store.state.settings, ...safePatch };
     store.save();
     store.log('info', 'Preferencias de NEXUS Desktop actualizadas');
@@ -219,24 +289,54 @@ function registerIpc() {
     const hw = detectHardware({ targetDir: store.storageDir });
     const bins = getEffectiveBins(hw);
     if (!bins.vboxBin) throw new Error('Oracle VirtualBox no está instalado.');
-    vboxManager.setBinary(bins.vboxBin);
+    syncManagers(bins);
     return vboxManager.openGui();
   });
 
-  // Ciclo de vida de VMs VirtualBox
-  ipcMain.handle('nexus:create-vm', async (_, payload) => {
+  ipcMain.handle('nexus:vmware-open-gui', () => {
     const hw = detectHardware({ targetDir: store.storageDir });
     const bins = getEffectiveBins(hw);
-    if (!bins.vboxBin) {
-      throw new Error('Oracle VirtualBox (VBoxManage) no está instalado. Instálalo primero desde la sección VirtualBox o el Asistente.');
-    }
-    vboxManager.setBinary(bins.vboxBin);
+    if (!bins.vmwareGuiBin) throw new Error('No se encontró VMware Workstation / Player en este equipo.');
+    syncManagers(bins);
+    return vmwareManager.openGui();
+  });
 
-    const vm = createVmRecord({ ...payload, hypervisor: 'virtualbox' }, store.storageDir);
-    await vboxManager.create(vm);
+  // Ciclo de vida de VMs (VMware Workstation/Player + Oracle VirtualBox)
+  ipcMain.handle('nexus:create-vm', async (_, payload = {}) => {
+    const hw = detectHardware({ targetDir: store.storageDir });
+    const bins = getEffectiveBins(hw);
+    syncManagers(bins);
+
+    const requested = payload.hypervisor || store.state.settings.defaultHypervisor || 'auto';
+    const hypervisor = resolveEffectiveHypervisor(requested, bins);
+    if (!hypervisor) {
+      if (requested === 'vmware') {
+        throw new Error('VMware no fue detectado (vmrun.exe). Verifica la ruta en Configuración o elige VirtualBox.');
+      }
+      if (requested === 'virtualbox') {
+        throw new Error('Oracle VirtualBox (VBoxManage) no está instalado. Instálalo desde Motores VM o elige VMware.');
+      }
+      throw new Error('No se detectó VMware ni Oracle VirtualBox. Instala uno de los dos motores para crear tu VM Android.');
+    }
+
+    const vm = createVmRecord({
+      ...payload,
+      hypervisor,
+      vmwareProduct: bins.vmwareProduct,
+      runInBackground: payload.runInBackground !== undefined
+        ? Boolean(payload.runInBackground)
+        : store.state.settings.keepVmsInBackground !== false
+    }, store.storageDir);
+
+    if (hypervisor === 'vmware') {
+      await vmwareManager.create(vm);
+    } else {
+      await vboxManager.create(vm);
+    }
 
     store.state.vms.push(vm);
-    store.log('info', `Máquina virtual VirtualBox creada: ${vm.name}`, {
+    store.log('info', `Máquina virtual ${hypervisor === 'vmware' ? 'VMware' : 'VirtualBox'} creada: ${vm.name}`, {
+      hypervisor,
       version: vm.androidVersion,
       arch: vm.architecture,
       adbPort: vm.adbPort
@@ -244,10 +344,12 @@ function registerIpc() {
     return vm;
   });
 
-  ipcMain.handle('nexus:update-vm', (_, vmId, patch) => {
+  ipcMain.handle('nexus:update-vm', (_, vmId, patch = {}) => {
     const idx = store.state.vms.findIndex((v) => v.id === vmId);
     if (idx < 0) throw new Error('Máquina virtual no encontrada.');
-    store.state.vms[idx] = { ...store.state.vms[idx], ...patch, id: vmId, hypervisor: 'virtualbox' };
+    const existing = store.state.vms[idx];
+    const keptHypervisor = existing.hypervisor === 'vmware' ? 'vmware' : 'virtualbox';
+    store.state.vms[idx] = { ...existing, ...patch, id: vmId, hypervisor: keptHypervisor };
     store.save();
     return store.state.vms[idx];
   });
@@ -257,14 +359,23 @@ function registerIpc() {
     if (!vm) throw new Error('Máquina virtual no encontrada.');
     const hw = detectHardware({ targetDir: store.storageDir });
     const bins = getEffectiveBins(hw);
+    syncManagers(bins);
+    const hv = vm.hypervisor === 'vmware' ? 'vmware' : 'virtualbox';
+    const headless = options.headless !== undefined
+      ? Boolean(options.headless)
+      : (vm.runInBackground !== false && store.state.settings.keepVmsInBackground !== false);
+
+    pausedVmIds.delete(vm.id);
+    if (hv === 'vmware') {
+      if (!bins.vmrunBin) throw new Error('VMware (vmrun.exe) no está disponible.');
+      const res = await vmwareManager.start(vm, { bootFromIso: Boolean(options.bootFromIso), headless });
+      store.log('info', `VM VMware iniciada${headless ? ' en segundo plano (nogui)' : ''}: ${vm.name}`, res);
+      return { ok: true, hypervisor: 'vmware', headless };
+    }
     if (!bins.vboxBin) throw new Error('Oracle VirtualBox (VBoxManage) no disponible.');
-    vboxManager.setBinary(bins.vboxBin);
-    const res = await vboxManager.start(vm, {
-      bootFromIso: Boolean(options.bootFromIso),
-      headless: Boolean(options.headless)
-    });
-    store.log('info', `VM VirtualBox iniciada: ${vm.name}`, res);
-    return { ok: true, hypervisor: 'virtualbox', name: res.name };
+    const res = await vboxManager.start(vm, { bootFromIso: Boolean(options.bootFromIso), headless });
+    store.log('info', `VM VirtualBox iniciada${headless ? ' en segundo plano (headless)' : ''}: ${vm.name}`, res);
+    return { ok: true, hypervisor: 'virtualbox', headless, name: res.name };
   });
 
   ipcMain.handle('nexus:pause-vm', async (_, vmId) => {
@@ -272,22 +383,59 @@ function registerIpc() {
     if (!vm) throw new Error('Máquina virtual no encontrada.');
     const hw = detectHardware({ targetDir: store.storageDir });
     const bins = getEffectiveBins(hw);
+    syncManagers(bins);
+    if (vm.hypervisor === 'vmware') {
+      if (!bins.vmrunBin) throw new Error('VMware (vmrun.exe) no disponible.');
+      await vmwareManager.pause(vm);
+      pausedVmIds.add(vm.id);
+      store.log('info', `VM VMware suspendida: ${vm.name}`);
+      return { ok: true };
+    }
     if (!bins.vboxBin) throw new Error('Oracle VirtualBox no disponible.');
-    vboxManager.setBinary(bins.vboxBin);
     await vboxManager.pause(vm);
+    pausedVmIds.add(vm.id);
     store.log('info', `VM VirtualBox pausada: ${vm.name}`);
     return { ok: true };
   });
 
-  ipcMain.handle('nexus:resume-vm', async (_, vmId) => {
+  ipcMain.handle('nexus:resume-vm', async (_, vmId, options = {}) => {
     const vm = store.state.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error('Máquina virtual no encontrada.');
     const hw = detectHardware({ targetDir: store.storageDir });
     const bins = getEffectiveBins(hw);
+    syncManagers(bins);
+    if (vm.hypervisor === 'vmware') {
+      if (!bins.vmrunBin) throw new Error('VMware (vmrun.exe) no disponible.');
+      const headless = options.headless !== undefined ? Boolean(options.headless) : vm.runInBackground !== false;
+      await vmwareManager.resume(vm, { headless });
+      pausedVmIds.delete(vm.id);
+      store.log('info', `VM VMware reanudada${headless ? ' en segundo plano' : ''}: ${vm.name}`);
+      return { ok: true };
+    }
     if (!bins.vboxBin) throw new Error('Oracle VirtualBox no disponible.');
-    vboxManager.setBinary(bins.vboxBin);
     await vboxManager.resume(vm);
+    pausedVmIds.delete(vm.id);
     store.log('info', `VM VirtualBox reanudada: ${vm.name}`);
+    return { ok: true };
+  });
+
+  ipcMain.handle('nexus:reset-vm', async (_, vmId) => {
+    const vm = store.state.vms.find((v) => v.id === vmId);
+    if (!vm) throw new Error('Máquina virtual no encontrada.');
+    const hw = detectHardware({ targetDir: store.storageDir });
+    const bins = getEffectiveBins(hw);
+    syncManagers(bins);
+    pausedVmIds.delete(vm.id);
+    if (vm.hypervisor === 'vmware') {
+      if (!bins.vmrunBin) throw new Error('VMware (vmrun.exe) no disponible.');
+      await vmwareManager.reset(vm);
+      store.log('info', `VM VMware reiniciada: ${vm.name}`);
+      return { ok: true };
+    }
+    if (!bins.vboxBin) throw new Error('Oracle VirtualBox no disponible.');
+    await vboxManager.stop(vm, { force: true }).catch(() => {});
+    await vboxManager.start(vm, { headless: vm.runInBackground !== false });
+    store.log('info', `VM VirtualBox reiniciada: ${vm.name}`);
     return { ok: true };
   });
 
@@ -296,10 +444,46 @@ function registerIpc() {
     if (!vm) throw new Error('Máquina virtual no encontrada.');
     const hw = detectHardware({ targetDir: store.storageDir });
     const bins = getEffectiveBins(hw);
-    if (bins.vboxBin) vboxManager.setBinary(bins.vboxBin);
+    syncManagers(bins);
+    pausedVmIds.delete(vm.id);
+    if (vm.hypervisor === 'vmware') {
+      if (!bins.vmrunBin) throw new Error('VMware (vmrun.exe) no disponible.');
+      await vmwareManager.stop(vm, { force: Boolean(options.force) });
+      store.log('info', `VM VMware detenida: ${vm.name}`);
+      return { ok: true };
+    }
     await vboxManager.stop(vm, { force: Boolean(options.force) });
     store.log('info', `VM VirtualBox detenida: ${vm.name}`);
     return { ok: true };
+  });
+
+  ipcMain.handle('nexus:vm-open-gui', (_, vmId) => {
+    const vm = store.state.vms.find((v) => v.id === vmId);
+    if (!vm) throw new Error('Máquina virtual no encontrada.');
+    const hw = detectHardware({ targetDir: store.storageDir });
+    const bins = getEffectiveBins(hw);
+    syncManagers(bins);
+    if (vm.hypervisor === 'vmware') {
+      return vmwareManager.openGui(vm);
+    }
+    if (!bins.vboxBin) throw new Error('Oracle VirtualBox no disponible.');
+    return vboxManager.openGui();
+  });
+
+  ipcMain.handle('nexus:vm-guest-ip', async (_, vmId) => {
+    const vm = store.state.vms.find((v) => v.id === vmId);
+    if (!vm) throw new Error('Máquina virtual no encontrada.');
+    if (vm.hypervisor !== 'vmware') return { ok: true, ip: '127.0.0.1', port: vm.adbPort || 5555 };
+    const hw = detectHardware({ targetDir: store.storageDir });
+    const bins = getEffectiveBins(hw);
+    syncManagers(bins);
+    if (!bins.vmrunBin) throw new Error('VMware (vmrun.exe) no disponible.');
+    const ip = await vmwareManager.getGuestIp(vm);
+    if (ip) {
+      vm.guestIp = ip;
+      store.save();
+    }
+    return { ok: Boolean(ip), ip, port: 5555 };
   });
 
   ipcMain.handle('nexus:delete-vm', async (_, vmId, opts = {}) => {
@@ -307,22 +491,29 @@ function registerIpc() {
     if (vm && opts.confirmed) {
       const hw = detectHardware({ targetDir: store.storageDir });
       const bins = getEffectiveBins(hw);
-      if (bins.vboxBin) {
-        vboxManager.setBinary(bins.vboxBin);
+      syncManagers(bins);
+      pausedVmIds.delete(vm.id);
+      if (vm.hypervisor === 'vmware' && bins.vmrunBin) {
+        await vmwareManager.remove(vm).catch(() => {});
+      } else if (bins.vboxBin) {
         await vboxManager.remove(vm, { deleteFiles: Boolean(opts.removeFiles) }).catch(() => {});
       }
     }
     return store.deleteVm(vmId, { confirmed: Boolean(opts.confirmed), removeFiles: Boolean(opts.removeFiles) });
   });
 
-  // Snapshots de VirtualBox
+  // Snapshots (VMware y VirtualBox)
   ipcMain.handle('nexus:vbox-snapshots-list', async (_, vmId) => {
     const vm = store.state.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error('Máquina virtual no encontrada.');
     const hw = detectHardware({ targetDir: store.storageDir });
     const bins = getEffectiveBins(hw);
+    syncManagers(bins);
+    if (vm.hypervisor === 'vmware') {
+      if (!bins.vmrunBin) throw new Error('VMware (vmrun.exe) no disponible.');
+      return vmwareManager.listSnapshots(vm);
+    }
     if (!bins.vboxBin) throw new Error('Oracle VirtualBox no disponible.');
-    vboxManager.setBinary(bins.vboxBin);
     return vboxManager.listSnapshots(vm);
   });
 
@@ -331,9 +522,10 @@ function registerIpc() {
     if (!vm) throw new Error('Máquina virtual no encontrada.');
     const hw = detectHardware({ targetDir: store.storageDir });
     const bins = getEffectiveBins(hw);
-    if (!bins.vboxBin) throw new Error('Oracle VirtualBox no disponible.');
-    vboxManager.setBinary(bins.vboxBin);
-    const res = await vboxManager.takeSnapshot(vm, name, description);
+    syncManagers(bins);
+    const res = vm.hypervisor === 'vmware'
+      ? await (bins.vmrunBin ? vmwareManager.takeSnapshot(vm, name) : Promise.reject(new Error('VMware (vmrun.exe) no disponible.')))
+      : await (bins.vboxBin ? vboxManager.takeSnapshot(vm, name, description) : Promise.reject(new Error('Oracle VirtualBox no disponible.')));
     store.log('info', `Snapshot creado en ${vm.name}: ${res.name}`);
     return res;
   });
@@ -343,9 +535,10 @@ function registerIpc() {
     if (!vm) throw new Error('Máquina virtual no encontrada.');
     const hw = detectHardware({ targetDir: store.storageDir });
     const bins = getEffectiveBins(hw);
-    if (!bins.vboxBin) throw new Error('Oracle VirtualBox no disponible.');
-    vboxManager.setBinary(bins.vboxBin);
-    const res = await vboxManager.restoreSnapshot(vm, name);
+    syncManagers(bins);
+    const res = vm.hypervisor === 'vmware'
+      ? await (bins.vmrunBin ? vmwareManager.restoreSnapshot(vm, name) : Promise.reject(new Error('VMware (vmrun.exe) no disponible.')))
+      : await (bins.vboxBin ? vboxManager.restoreSnapshot(vm, name) : Promise.reject(new Error('Oracle VirtualBox no disponible.')));
     store.log('info', `Snapshot restaurado en ${vm.name}: ${res.name}`);
     return res;
   });
@@ -355,9 +548,10 @@ function registerIpc() {
     if (!vm) throw new Error('Máquina virtual no encontrada.');
     const hw = detectHardware({ targetDir: store.storageDir });
     const bins = getEffectiveBins(hw);
-    if (!bins.vboxBin) throw new Error('Oracle VirtualBox no disponible.');
-    vboxManager.setBinary(bins.vboxBin);
-    const res = await vboxManager.deleteSnapshot(vm, name);
+    syncManagers(bins);
+    const res = vm.hypervisor === 'vmware'
+      ? await (bins.vmrunBin ? vmwareManager.deleteSnapshot(vm, name) : Promise.reject(new Error('VMware (vmrun.exe) no disponible.')))
+      : await (bins.vboxBin ? vboxManager.deleteSnapshot(vm, name) : Promise.reject(new Error('Oracle VirtualBox no disponible.')));
     store.log('info', `Snapshot eliminado en ${vm.name}: ${res.name}`);
     return res;
   });
@@ -464,7 +658,10 @@ function registerIpc() {
     const hw = detectHardware({ targetDir: store.storageDir });
     const bins = getEffectiveBins(hw);
     const vm = payload.vmId ? store.state.vms.find((v) => v.id === payload.vmId) : null;
-    const serial = payload.serial || (vm ? `127.0.0.1:${vm.adbPort || 5555}` : '');
+    const defaultSerial = vm?.hypervisor === 'vmware' && vm.guestIp
+      ? `${vm.guestIp}:5555`
+      : vm ? `127.0.0.1:${vm.adbPort || 5555}` : '';
+    const serial = payload.serial || defaultSerial;
 
     let apkPath = payload.apkPath;
     if (!apkPath && payload.downloadLatestApk) {
@@ -510,7 +707,10 @@ function registerIpc() {
     const hw = detectHardware({ targetDir: store.storageDir });
     const bins = getEffectiveBins(hw);
     const vm = payload.vmId ? store.state.vms.find((v) => v.id === payload.vmId) : null;
-    const serial = payload.serial || (vm ? `127.0.0.1:${vm.adbPort || 5555}` : '');
+    const defaultSerial = vm?.hypervisor === 'vmware' && vm.guestIp
+      ? `${vm.guestIp}:5555`
+      : vm ? `127.0.0.1:${vm.adbPort || 5555}` : '';
+    const serial = payload.serial || defaultSerial;
     const stockPackage = payload.stockPackage || vm?.stockLauncherPackage;
     const mode = payload.mode || vm?.replaceStockMode || 'disable';
     const res = await restoreStockLauncher({
@@ -554,6 +754,7 @@ function registerIpc() {
 
   ipcMain.handle('nexus:export-diagnostics', async () => {
     const hw = detectHardware({ targetDir: store.storageDir });
+    const bins = getEffectiveBins(hw);
     const res = await dialog.showSaveDialog(mainWindow, {
       title: 'Exportar diagnóstico de NEXUS Desktop',
       defaultPath: `nexus-desktop-diagnostics-${Date.now()}.json`,
@@ -564,7 +765,7 @@ function registerIpc() {
       exportedAt: new Date().toISOString(),
       version: app.getVersion(),
       latestReleaseTag: LATEST_RELEASE_TAG,
-      hypervisorEngine: 'Oracle VirtualBox',
+      hypervisorEngine: getActiveEngineLabel(bins),
       hardware: hw,
       vmCount: store.state.vms.length,
       storage: store.getStorageSummary(),

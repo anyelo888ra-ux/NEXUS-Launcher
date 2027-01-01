@@ -20,6 +20,17 @@ const {
   getVboxOsType
 } = require('../src/core/vboxEngine');
 const {
+  isValidSnapshotName: isValidVmwareSnapshotName,
+  generateVmxConfig,
+  updateVmxBootOrder,
+  parseVmrunList,
+  parseVmrunSnapshots,
+  buildVmrunHostFlag,
+  buildVdiskCreateArgs,
+  buildVmrunStartArgs,
+  buildVmrunStopArgs
+} = require('../src/core/vmwareEngine');
+const {
   VBOX_DOWNLOADS_PAGE,
   isValidVboxVersion,
   parseSha256Sums,
@@ -40,14 +51,28 @@ const {
 const { DesktopStore } = require('../src/core/store');
 const { LATEST_RELEASE_TAG, LATEST_RELEASE_URL, selectReleaseForChannel, compareSemver } = require('../src/core/updater');
 
-test('detectHardware returns real host specs and VirtualBox-only hypervisor metadata', () => {
+test('detectHardware returns real host specs and VMware/VirtualBox hypervisor metadata', () => {
   const hw = detectHardware();
   assert.ok(hw.cpuCores >= 1);
   assert.ok(hw.totalRamMb > 0);
   assert.ok(hw.recommendations.recommendedRamMb >= 2048);
+  assert.equal(typeof hw.vmwareInstalled, 'boolean');
   assert.equal(typeof hw.virtualboxInstalled, 'boolean');
   assert.equal(typeof hw.adbInstalled, 'boolean');
-  assert.ok(hw.availableHypervisors.every((h) => h === 'virtualbox'));
+  assert.ok(hw.availableHypervisors.every((h) => h === 'vmware' || h === 'virtualbox'));
+
+  const vmwareOnly = buildRecommendations({
+    totalRamMb: 8192,
+    cpuCores: 8,
+    freeDiskGb: 80,
+    arch: 'x64',
+    virtualization: { supported: true },
+    vmwareInstalled: true,
+    virtualboxInstalled: false
+  });
+  assert.equal(vmwareOnly.recommendedHypervisor, 'vmware');
+  assert.ok(vmwareOnly.notes.some((n) => n.includes('VMware detectado') && n.includes('no necesitas instalar VirtualBox')));
+  assert.ok(!vmwareOnly.notes.some((n) => n.includes('Instala Oracle VirtualBox')));
 
   const modest = buildRecommendations({
     totalRamMb: 3500,
@@ -55,6 +80,7 @@ test('detectHardware returns real host specs and VirtualBox-only hypervisor meta
     freeDiskGb: 15,
     arch: 'x86',
     virtualization: { supported: false },
+    vmwareInstalled: false,
     virtualboxInstalled: false
   });
   assert.equal(modest.recommendedProfile, 'low_power');
@@ -131,29 +157,34 @@ test('VirtualBox installer resolver parses live SHA256SUMS and enforces PUEL con
   );
 });
 
-test('VirtualBox-only VM engine builds VBoxManage commands, migrates old QEMU settings, and parses snapshots', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-vbox-only-'));
+test('Dual VM engine builds VMware and VirtualBox records, migrates legacy QEMU settings, and parses snapshots', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-dual-vm-'));
   try {
     const stateFile = path.join(tmpDir, 'nexus-desktop-state.json');
     fs.writeFileSync(stateFile, JSON.stringify({
       settings: { defaultHypervisor: 'qemu' },
-      vms: [{ id: 'old1', name: 'Old VM', hypervisor: 'qemu' }]
+      vms: [
+        { id: 'old1', name: 'Old VM', hypervisor: 'qemu' },
+        { id: 'vmw1', name: 'VMware VM', hypervisor: 'vmware' }
+      ]
     }));
     const store = new DesktopStore(tmpDir);
-    assert.equal(store.state.settings.defaultHypervisor, 'virtualbox');
+    assert.equal(store.state.settings.defaultHypervisor, 'auto');
     assert.equal(store.state.vms[0].hypervisor, 'virtualbox');
+    assert.equal(store.state.vms[1].hypervisor, 'vmware');
 
     const vboxVm = createVmRecord({
       name: 'VBox Android 11',
       androidVersion: '11',
       architecture: 'x86_64',
-      hypervisor: 'qemu', // debe forzarse a virtualbox
+      hypervisor: 'qemu', // debe normalizarse a virtualbox
       adbPort: 5575,
       resolution: '1280x720',
       isoPath: '/tmp/android.iso'
     }, tmpDir);
     assert.equal(vboxVm.hypervisor, 'virtualbox');
     assert.ok(vboxVm.diskPath.endsWith('disk.vdi'));
+    assert.equal(vboxVm.vmxPath, null);
     assert.equal(getVboxOsType(vboxVm), 'Linux_64');
 
     const createCmds = buildVboxCreateCommands(vboxVm);
@@ -174,9 +205,78 @@ test('VirtualBox-only VM engine builds VBoxManage commands, migrates old QEMU se
     assert.equal(snaps[0].name, 'Base');
     assert.equal(snaps[0].description, 'Limpia');
 
+    // VMware record
+    const vmwVm = createVmRecord({
+      name: 'VMware Android 11',
+      androidVersion: '11',
+      architecture: 'x86_64',
+      hypervisor: 'vmware',
+      vmwareProduct: 'ws',
+      ramMb: 4096,
+      cpuCores: 4,
+      diskGb: 20,
+      isoPath: '/tmp/android-x86.iso'
+    }, tmpDir);
+    assert.equal(vmwVm.hypervisor, 'vmware');
+    assert.ok(vmwVm.diskPath.endsWith('disk.vmdk'));
+    assert.ok(vmwVm.vmxPath.endsWith('.vmx'));
+    assert.equal(vmwVm.runInBackground, true);
+
     store.state.vms.push(vboxVm);
     assert.throws(() => store.deleteVm(vboxVm.id, { confirmed: false }), /confirmación/);
     assert.equal(store.deleteVm(vboxVm.id, { confirmed: true, removeFiles: true }), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('VMware engine generates valid VMX, updates boot order, builds nogui vmrun args, and parses outputs', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-vmware-engine-'));
+  try {
+    const vm = createVmRecord({
+      name: 'Android "Test" VM',
+      androidVersion: '10',
+      architecture: 'x86_64',
+      hypervisor: 'vmware',
+      vmwareProduct: 'player',
+      ramMb: 3072,
+      cpuCores: 2,
+      diskGb: 16,
+      isoPath: 'C:\\ISOs\\android10.iso'
+    }, tmpDir);
+    fs.mkdirSync(vm.vmDir, { recursive: true });
+
+    const vmx = generateVmxConfig(vm, { vmdkPath: vm.diskPath, isoPath: vm.isoPath, bootFromIso: true });
+    assert.ok(vmx.includes('guestOS = "otherlinux-64"'));
+    assert.ok(vmx.includes('bios.bootOrder = "cdrom,hdd"'));
+    assert.ok(vmx.includes('sata0:0.fileName = "disk.vmdk"'));
+    assert.ok(vmx.includes('sata0:1.startConnected = "TRUE"'));
+    assert.ok(vmx.includes('ethernet0.connectionType = "nat"'));
+    assert.ok(!vmx.includes('displayName = "Android "Test"'));
+
+    fs.writeFileSync(vm.vmxPath, vmx, 'utf8');
+    updateVmxBootOrder(vm.vmxPath, { bootFromIso: false, isoPath: vm.isoPath });
+    const updated = fs.readFileSync(vm.vmxPath, 'utf8');
+    assert.ok(updated.includes('bios.bootOrder = "hdd,cdrom"'));
+    assert.ok(updated.includes('sata0:1.startConnected = "FALSE"'));
+
+    assert.equal(buildVmrunHostFlag(vm), 'player');
+    assert.deepEqual(buildVdiskCreateArgs('disk.vmdk', 20), ['-c', '-s', '20GB', '-a', 'lsilogic', '-t', '0', 'disk.vmdk']);
+    assert.deepEqual(buildVmrunStartArgs(vm.vmxPath, { hostType: 'ws', headless: true }), ['-T', 'ws', 'start', vm.vmxPath, 'nogui']);
+    assert.deepEqual(buildVmrunStartArgs(vm.vmxPath, { hostType: 'ws', headless: false }), ['-T', 'ws', 'start', vm.vmxPath, 'gui']);
+    assert.deepEqual(buildVmrunStopArgs(vm.vmxPath, { hostType: 'ws', force: false }), ['-T', 'ws', 'stop', vm.vmxPath, 'soft']);
+    assert.deepEqual(buildVmrunStopArgs(vm.vmxPath, { hostType: 'ws', force: true }), ['-T', 'ws', 'stop', vm.vmxPath, 'hard']);
+
+    const running = parseVmrunList('Total running VMs: 1\r\nC:\\VMs\\nexus.vmx\r\n');
+    assert.deepEqual(running, ['C:\\VMs\\nexus.vmx']);
+
+    const snaps = parseVmrunSnapshots('Total snapshots: 2\nBase Limpia\nPost NEXUS\n');
+    assert.equal(snaps.length, 2);
+    assert.equal(snaps[0].name, 'Base Limpia');
+    assert.equal(snaps[1].name, 'Post NEXUS');
+
+    assert.equal(isValidVmwareSnapshotName('base-clean_1.0'), true);
+    assert.equal(isValidVmwareSnapshotName('bad;whoami'), false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

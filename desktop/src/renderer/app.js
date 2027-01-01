@@ -21,6 +21,7 @@ let toastTimer = null;
 
 const wizard = {
   step: 1,
+  hypervisor: 'auto',
   vmName: 'NEXUS Android',
   imageId: '',
   profile: 'balanced',
@@ -29,6 +30,7 @@ const wizard = {
   diskGb: 16,
   adbPort: 5555,
   resolution: '1280x720',
+  runInBackground: true,
   isoPath: null,
   channel: 'development',
   replaceStockMode: 'disable',
@@ -49,11 +51,19 @@ function updateTitlebar() {
   document.getElementById('tbVersion').textContent = `v${state.version}`;
   const pill = document.getElementById('tbVboxPill');
   const text = document.getElementById('tbVboxText');
-  const ok = Boolean(state.hardware.effectiveVboxPath);
-  pill.className = `tb-pill ${ok ? 'ok' : 'warn'}`;
-  text.textContent = ok
-    ? `VirtualBox ${state.hardware.vboxVersion || 'listo'}`
-    : 'Instalar VirtualBox';
+  const vmwareOk = Boolean(state.hardware.effectiveVmrunPath);
+  const vboxOk = Boolean(state.hardware.effectiveVboxPath);
+  const anyOk = vmwareOk || vboxOk;
+  pill.className = `tb-pill ${anyOk ? 'ok' : 'warn'}`;
+  if (vmwareOk && vboxOk) {
+    text.textContent = 'VMware + VBox listos';
+  } else if (vmwareOk) {
+    text.textContent = `VMware ${state.hardware.vmwareVersion || 'listo'}`;
+  } else if (vboxOk) {
+    text.textContent = `VirtualBox ${state.hardware.vboxVersion || 'listo'}`;
+  } else {
+    text.textContent = 'Sin hipervisor';
+  }
 }
 
 function switchTab(tab) {
@@ -73,8 +83,11 @@ async function loadState({ initial = false } = {}) {
   }
   if (!wizard.imageId && state.compatibleImages.length > 0) {
     wizard.imageId = state.compatibleImages[0].id;
+    wizard.hypervisor = state.settings.defaultHypervisor || 'auto';
+    wizard.profile = state.hardware.recommendations.recommendedProfile || 'balanced';
     wizard.ramMb = state.hardware.recommendations.recommendedRamMb;
     wizard.cpuCores = state.hardware.recommendations.recommendedCpuCores;
+    wizard.runInBackground = state.settings.keepVmsInBackground !== false;
     wizard.channel = state.settings.updateChannel || 'development';
     wizard.replaceStockMode = state.settings.stockLauncherAction || 'disable';
   }
@@ -129,6 +142,12 @@ function render() {
   bindTabEvents();
 }
 
+function captureWizardStep1() {
+  const hv = document.getElementById('wizHypervisor');
+  if (!hv) return;
+  wizard.hypervisor = hv.value || 'auto';
+}
+
 function captureWizardStep2() {
   const name = document.getElementById('wizVmName');
   if (!name) return;
@@ -140,6 +159,8 @@ function captureWizardStep2() {
   wizard.diskGb = Number(document.getElementById('wizDisk').value) || 16;
   wizard.adbPort = Number(document.getElementById('wizAdbPort').value) || 5555;
   wizard.resolution = document.getElementById('wizRes').value || '1280x720';
+  const bg = document.getElementById('wizRunBg');
+  if (bg) wizard.runInBackground = Boolean(bg.checked);
 }
 
 function captureWizardStep3() {
@@ -150,9 +171,16 @@ function captureWizardStep3() {
   wizard.autoProvisionOnInstall = document.getElementById('wizAutoProv').checked;
 }
 
+function captureWizardAll() {
+  captureWizardStep1();
+  captureWizardStep2();
+  captureWizardStep3();
+}
+
 function bindTabEvents() {
-  // Dashboard
   const byId = (id) => document.getElementById(id);
+
+  // Dashboard
   if (byId('heroWizardBtn')) byId('heroWizardBtn').onclick = () => switchTab('installer');
   if (byId('heroVboxBtn')) byId('heroVboxBtn').onclick = () => switchTab('virtualbox');
   if (byId('qaVms')) byId('qaVms').onclick = () => switchTab('vms');
@@ -163,16 +191,37 @@ function bindTabEvents() {
   // Asistente NEXUS
   document.querySelectorAll('[data-wiz-step]').forEach((el) => {
     el.onclick = () => {
-      captureWizardStep2();
-      captureWizardStep3();
+      captureWizardAll();
       wizard.step = Number(el.dataset.wizStep);
       render();
     };
   });
-  if (byId('wizDlVbox')) byId('wizDlVbox').onclick = () => downloadVboxExe();
+  if (byId('wizHypervisor')) byId('wizHypervisor').onchange = (e) => {
+    wizard.hypervisor = e.target.value;
+    render();
+  };
+  if (byId('wizProfile')) byId('wizProfile').onchange = (e) => {
+    captureWizardStep2();
+    const prof = state.vmProfiles?.[e.target.value];
+    if (prof) {
+      wizard.profile = prof.id;
+      wizard.ramMb = prof.ramMb;
+      wizard.cpuCores = Math.min(prof.cpuCores, state.hardware.cpuCores || prof.cpuCores);
+      wizard.diskGb = prof.diskGb;
+      wizard.resolution = prof.resolution;
+    }
+    render();
+  };
+  if (byId('wizDlVbox')) byId('wizDlVbox').onclick = () => {
+    captureWizardStep1();
+    downloadVboxExe();
+  };
   if (byId('wizOpenVboxWeb')) byId('wizOpenVboxWeb').onclick = () => api.openExternal(state.vboxDownloadsPage);
-  if (byId('wizRefresh')) byId('wizRefresh').onclick = () => loadState();
-  if (byId('wizNext1')) byId('wizNext1').onclick = () => { wizard.step = 2; render(); };
+  if (byId('wizRefresh')) byId('wizRefresh').onclick = () => {
+    captureWizardAll();
+    loadState();
+  };
+  if (byId('wizNext1')) byId('wizNext1').onclick = () => { captureWizardStep1(); wizard.step = 2; render(); };
   if (byId('wizPrev2')) byId('wizPrev2').onclick = () => { captureWizardStep2(); wizard.step = 1; render(); };
   if (byId('wizNext2')) byId('wizNext2').onclick = () => { captureWizardStep2(); wizard.step = 3; render(); };
   if (byId('wizPickIso')) byId('wizPickIso').onclick = async () => {
@@ -198,6 +247,7 @@ function bindTabEvents() {
     }
   };
   if (byId('wizPickApk')) byId('wizPickApk').onclick = async () => {
+    captureWizardStep3();
     const picked = await api.pickApk();
     if (picked) { selectedApkPath = picked; render(); }
   };
@@ -205,10 +255,11 @@ function bindTabEvents() {
   if (byId('wizPrev4')) byId('wizPrev4').onclick = () => { wizard.step = 3; render(); };
   if (byId('wizFinishBtn')) byId('wizFinishBtn').onclick = async () => {
     const img = state.compatibleImages.find((i) => i.id === wizard.imageId) || state.compatibleImages[0];
+    const resolved = V.getResolvedEngine(state.hardware, wizard.hypervisor);
     try {
       const vm = await api.createVm({
         name: wizard.vmName,
-        hypervisor: 'virtualbox',
+        hypervisor: resolved || wizard.hypervisor,
         imageId: img?.id || null,
         androidVersion: img?.androidVersion || '9',
         architecture: img?.architecture || 'x86_64',
@@ -218,13 +269,20 @@ function bindTabEvents() {
         diskGb: wizard.diskGb,
         adbPort: wizard.adbPort,
         resolution: wizard.resolution,
+        runInBackground: wizard.runInBackground,
         isoPath: wizard.isoPath,
         autoProvisionOnInstall: wizard.autoProvisionOnInstall,
         replaceStockMode: wizard.replaceStockMode
       });
-      await api.saveSettings({ setupCompleted: true, updateChannel: wizard.channel, stockLauncherAction: wizard.replaceStockMode });
+      await api.saveSettings({
+        setupCompleted: true,
+        defaultHypervisor: wizard.hypervisor,
+        keepVmsInBackground: wizard.runInBackground,
+        updateChannel: wizard.channel,
+        stockLauncherAction: wizard.replaceStockMode
+      });
       selectedProvisionVmId = vm.id;
-      showToast(`VM "${vm.name}" creada en VirtualBox`, 'ok');
+      showToast(`VM "${vm.name}" creada en ${V.engineLabel(vm.hypervisor)}`, 'ok');
       wizard.step = 1;
       await loadState();
       switchTab(wizard.autoProvisionOnInstall ? 'provision' : 'vms');
@@ -233,7 +291,12 @@ function bindTabEvents() {
     }
   };
 
-  // Hub VirtualBox
+  // Hub Motores VM (VMware & VirtualBox)
+  if (byId('vmwareRefreshBtn')) byId('vmwareRefreshBtn').onclick = () => loadState();
+  if (byId('vmwareOpenGuiBtn')) byId('vmwareOpenGuiBtn').onclick = async () => {
+    try { await api.vmwareOpenGui(); showToast('Abriendo VMware…', 'ok'); } catch (e) { showToast(e.message, 'error'); }
+  };
+  if (byId('vmwareSettingsBtn')) byId('vmwareSettingsBtn').onclick = () => switchTab('settings');
   if (byId('vboxRefreshBtn')) byId('vboxRefreshBtn').onclick = () => loadState();
   if (byId('vboxOpenGuiBtn')) byId('vboxOpenGuiBtn').onclick = async () => {
     try { await api.vboxOpenGui(); showToast('Abriendo Oracle VirtualBox…', 'ok'); } catch (e) { showToast(e.message, 'error'); }
@@ -286,20 +349,43 @@ function bindTabEvents() {
   // Máquinas virtuales + Snapshots
   if (byId('vmsNewBtn')) byId('vmsNewBtn').onclick = () => switchTab('installer');
   if (byId('vmsEmptyWizard')) byId('vmsEmptyWizard').onclick = () => switchTab('installer');
-  document.querySelectorAll('[data-start]').forEach((b) => b.onclick = async () => {
-    try { await api.startVm(b.dataset.start); showToast('VM iniciada', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
+  document.querySelectorAll('[data-start-bg]').forEach((b) => b.onclick = async () => {
+    try { await api.startVm(b.dataset.startBg, { headless: true }); showToast('VM iniciada en segundo plano', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
+  });
+  document.querySelectorAll('[data-start-gui]').forEach((b) => b.onclick = async () => {
+    try { await api.startVm(b.dataset.startGui, { headless: false }); showToast('VM iniciada con ventana', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
   });
   document.querySelectorAll('[data-iso]').forEach((b) => b.onclick = async () => {
-    try { await api.startVm(b.dataset.iso, { bootFromIso: true }); showToast('Arrancando desde ISO…', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
+    try { await api.startVm(b.dataset.iso, { bootFromIso: true, headless: false }); showToast('Arrancando desde ISO…', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
   });
   document.querySelectorAll('[data-pause]').forEach((b) => b.onclick = async () => {
-    try { await api.pauseVm(b.dataset.pause); showToast('VM pausada', 'ok'); } catch (e) { showToast(e.message, 'error'); }
+    try { await api.pauseVm(b.dataset.pause); showToast('VM suspendida/pausada', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
   });
-  document.querySelectorAll('[data-resume]').forEach((b) => b.onclick = async () => {
-    try { await api.resumeVm(b.dataset.resume); showToast('VM reanudada', 'ok'); } catch (e) { showToast(e.message, 'error'); }
+  document.querySelectorAll('[data-resume-bg]').forEach((b) => b.onclick = async () => {
+    try { await api.resumeVm(b.dataset.resumeBg, { headless: true }); showToast('VM reanudada en segundo plano', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
+  });
+  document.querySelectorAll('[data-resume-gui]').forEach((b) => b.onclick = async () => {
+    try { await api.resumeVm(b.dataset.resumeGui, { headless: false }); showToast('VM reanudada con ventana', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
+  });
+  document.querySelectorAll('[data-reset]').forEach((b) => b.onclick = async () => {
+    try { await api.resetVm(b.dataset.reset); showToast('VM reiniciada', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
+  });
+  document.querySelectorAll('[data-vm-gui]').forEach((b) => b.onclick = async () => {
+    try { await api.vmOpenGui(b.dataset.vmGui); showToast('Abriendo ventana del hipervisor…', 'ok'); } catch (e) { showToast(e.message, 'error'); }
+  });
+  document.querySelectorAll('[data-guest-ip]').forEach((b) => b.onclick = async () => {
+    try {
+      const res = await api.vmGetGuestIp(b.dataset.guestIp);
+      if (res.ip) {
+        showToast(`IP ADB detectada: ${res.ip}:${res.port}`, 'ok');
+        loadState();
+      } else {
+        showToast('Aún sin IP reportada (espera a que arranque Android).', 'error');
+      }
+    } catch (e) { showToast(e.message, 'error'); }
   });
   document.querySelectorAll('[data-stop]').forEach((b) => b.onclick = async () => {
-    try { await api.stopVm(b.dataset.stop); showToast('Señal ACPI enviada', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
+    try { await api.stopVm(b.dataset.stop); showToast('Señal de apagado enviada', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
   });
   document.querySelectorAll('[data-force]').forEach((b) => b.onclick = async () => {
     if (confirm('¿Forzar el apagado inmediato de esta VM?')) {
@@ -314,8 +400,10 @@ function bindTabEvents() {
     api.openFolder(`vms/${b.dataset.folder}`).catch((e) => showToast(e.message, 'error'));
   });
   document.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
-    if (confirm(`¿Eliminar definitivamente la máquina virtual "${b.dataset.name}" y su disco VDI?`)) {
+    const ext = b.dataset.hv === 'vmware' ? 'VMDK' : 'VDI';
+    if (confirm(`¿Eliminar definitivamente la máquina virtual "${b.dataset.name}" y su disco ${ext}?`)) {
       await api.deleteVm(b.dataset.del, { confirmed: true, removeFiles: true });
+      if (selectedProvisionVmId === b.dataset.del) selectedProvisionVmId = '';
       showToast('VM eliminada', 'ok');
       loadState();
     }
@@ -341,6 +429,7 @@ function bindTabEvents() {
       try {
         await api.vboxRestoreSnapshot({ vmId: b.dataset.vm, name: b.dataset.snapRestore });
         showToast('Snapshot restaurado', 'ok');
+        loadState();
       } catch (e) { showToast(e.message, 'error'); }
     }
   });
@@ -362,6 +451,27 @@ function bindTabEvents() {
       adbOutput = list.length ? list.map((d) => `${d.serial} (${d.state})`).join(' · ') : 'No hay dispositivos ADB conectados todavía.';
     } catch (err) { adbOutput = `Error: ${err.message}`; }
     render();
+  };
+  if (byId('btnDetectVmwareIp')) byId('btnDetectVmwareIp').onclick = async () => {
+    if (!selectedProvisionVmId) return;
+    try {
+      const res = await api.vmGetGuestIp(selectedProvisionVmId);
+      if (res.ip) {
+        adbOutput = `IP VMware detectada: ${res.ip}:${res.port}`;
+        showToast(`IP lista: ${res.ip}:${res.port}`, 'ok');
+        await loadState();
+        const serialInput = byId('provSerial');
+        if (serialInput) serialInput.value = `${res.ip}:${res.port}`;
+      } else {
+        adbOutput = 'No se obtuvo IP del invitado todavía. Verifica que Android esté iniciado en VMware.';
+        showToast(adbOutput, 'error');
+        render();
+      }
+    } catch (err) {
+      adbOutput = `Error: ${err.message}`;
+      showToast(err.message, 'error');
+      render();
+    }
   };
   document.querySelectorAll('[data-adb-act]').forEach((b) => b.onclick = async () => {
     const serial = byId('provSerial')?.value.trim();
@@ -487,10 +597,14 @@ function bindTabEvents() {
     await api.saveSettings({
       theme: byId('cfgTheme').value,
       language: byId('cfgLang').value,
+      defaultHypervisor: byId('cfgHypervisor').value,
       stockLauncherAction: byId('cfgStockAction').value,
+      vmwareVmrunPath: byId('cfgVmrunPath').value.trim(),
+      vmwareVdiskPath: byId('cfgVdiskPath').value.trim(),
       vboxManagePath: byId('cfgVboxPath').value.trim(),
       adbPath: byId('cfgAdbPath').value.trim(),
-      searchBackendUrl: byId('cfgSearch').value.trim()
+      searchBackendUrl: byId('cfgSearch').value.trim(),
+      keepVmsInBackground: Boolean(byId('cfgKeepBg').checked)
     });
     showToast('Configuración guardada', 'ok');
     loadState();
@@ -551,10 +665,12 @@ api.onProvisionStep((entry) => {
   if (box) box.innerHTML = V.renderStepList(provisionSteps);
 });
 
+// Actualización in-place de barras de progreso para no perder foco ni campos del formulario
 api.onDownloadProgress((prog) => {
   progressMap[prog.id] = prog;
-  if (['virtualbox', 'installer', 'provision'].includes(currentTab)) {
-    render();
+  const slot = document.querySelector(`[data-progress-for="${prog.id}"]`);
+  if (slot) {
+    slot.innerHTML = V.renderProgressInner(prog);
   }
 });
 

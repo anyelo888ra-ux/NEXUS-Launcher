@@ -8,21 +8,28 @@ const DEFAULT_STATE = {
     theme: 'dark',
     language: 'es',
     updateChannel: 'development',
-    defaultHypervisor: 'virtualbox',
+    defaultHypervisor: 'auto', // 'auto' | 'vmware' | 'virtualbox'
     setupCompleted: false,
     adbPath: '',
     vboxManagePath: '',
+    vmwareVmrunPath: '',
+    vmwareVdiskPath: '',
     autoProvisionNexusOnInstall: true,
     stockLauncherAction: 'disable',
     searchBackendUrl: 'http://127.0.0.1:8787',
     browserPath: '',
     autoCheckUpdates: true,
-    keepVmsInBackground: false
+    keepVmsInBackground: true
   },
   vms: [],
   downloads: [],
   logs: []
 };
+
+function normalizeHypervisorPref(raw) {
+  if (raw === 'vmware' || raw === 'virtualbox' || raw === 'auto') return raw;
+  return 'auto';
+}
 
 class DesktopStore {
   constructor(storageDir) {
@@ -39,10 +46,13 @@ class DesktopStore {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
       const settings = { ...DEFAULT_STATE.settings, ...(parsed.settings || {}) };
-      // Migrar automáticamente cualquier configuración antigua de QEMU hacia VirtualBox
-      settings.defaultHypervisor = 'virtualbox';
+      // Migrar configuraciones heredadas (p. ej. motores eliminados) hacia 'auto'
+      settings.defaultHypervisor = normalizeHypervisorPref(settings.defaultHypervisor);
       const vms = Array.isArray(parsed.vms)
-        ? parsed.vms.map((vm) => ({ ...vm, hypervisor: 'virtualbox' }))
+        ? parsed.vms.map((vm) => ({
+            ...vm,
+            hypervisor: vm.hypervisor === 'vmware' ? 'vmware' : 'virtualbox'
+          }))
         : [];
       return {
         settings,
@@ -118,4 +128,4 @@ class DesktopStore {
   }
 }
 
-module.exports = { DesktopStore, DEFAULT_STATE };
+module.exports = { DesktopStore, DEFAULT_STATE, normalizeHypervisorPref };

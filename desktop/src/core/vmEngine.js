@@ -37,29 +37,37 @@ function sanitizeVmName(name) {
   return String(name || 'NEXUS Android VM').trim().slice(0, 60) || 'NEXUS Android VM';
 }
 
+function normalizeHypervisor(raw) {
+  return raw === 'vmware' ? 'vmware' : 'virtualbox';
+}
+
 function createVmRecord(input, baseDir) {
   const id = crypto.randomUUID();
   const profile = VM_PROFILES[input.profile] || VM_PROFILES.balanced;
+  const hypervisor = normalizeHypervisor(input.hypervisor);
   const diskGb = Math.max(8, Math.min(256, Number(input.diskGb || profile.diskGb)));
   const vmDir = path.join(baseDir, 'vms', id);
-  const diskPath = path.join(vmDir, 'disk.vdi');
+  const diskExt = hypervisor === 'vmware' ? 'vmdk' : 'vdi';
+  const diskPath = path.join(vmDir, `disk.${diskExt}`);
+  const vmxPath = hypervisor === 'vmware' ? path.join(vmDir, `nexus-${id.slice(0, 8)}.vmx`) : null;
   const rawAdbPort = Number(input.adbPort || 5555);
   const adbPort = Number.isInteger(rawAdbPort) && rawAdbPort >= 1024 && rawAdbPort <= 65535 ? rawAdbPort : 5555;
   const replaceStockMode = ['disable', 'uninstall_user0', 'keep'].includes(input.replaceStockMode)
     ? input.replaceStockMode
     : 'disable';
-  const vramMb = ['low_power', 'balanced', 'performance'].includes(profile.id)
-    ? (profile.id === 'performance' ? 128 : profile.id === 'balanced' ? 96 : 64)
-    : 96;
+  const vramMb = profile.id === 'performance' ? 128 : profile.id === 'balanced' ? 96 : 64;
 
   return {
     id,
     name: sanitizeVmName(input.name),
     androidVersion: String(input.androidVersion || '9'),
     architecture: input.architecture === 'x86' ? 'x86' : 'x86_64',
-    hypervisor: 'virtualbox',
+    hypervisor,
+    vmwareProduct: input.vmwareProduct || 'ws',
+    vmxPath,
     vboxVmName: `NEXUS-${id.slice(0, 8)}`,
     adbPort,
+    guestIp: null,
     imageId: input.imageId || null,
     isoPath: input.isoPath || null,
     diskPath,
@@ -71,9 +79,10 @@ function createVmRecord(input, baseDir) {
     resolution: input.resolution || profile.resolution,
     orientation: input.orientation === 'portrait' ? 'portrait' : 'landscape',
     networkMode: input.networkMode === 'offline' ? 'offline' : 'user_nat',
-    graphicsMode: 'vmsvga',
+    graphicsMode: hypervisor === 'vmware' ? 'svga' : 'vmsvga',
     sharedFolderPath: input.sharedFolderPath || null,
     profile: profile.id,
+    runInBackground: input.runInBackground !== false,
     autoProvisionOnInstall: input.autoProvisionOnInstall !== false,
     useRootForLauncherSwap: input.useRootForLauncherSwap !== false,
     replaceStockMode,
@@ -89,5 +98,6 @@ function createVmRecord(input, baseDir) {
 module.exports = {
   VM_PROFILES,
   sanitizeVmName,
+  normalizeHypervisor,
   createVmRecord
 };
