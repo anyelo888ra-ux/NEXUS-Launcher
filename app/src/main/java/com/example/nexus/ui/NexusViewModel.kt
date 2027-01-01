@@ -189,6 +189,9 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         _rawInstalledApps.value = apps
         if (seedWorkspace) {
             repository.seedInitialWorkspaceIfEmpty(apps)
+            if (!repository.settings.first().builtInShortcutsSyncedV2) {
+                repository.syncBuiltInShortcutsV2()
+            }
         } else if (apps.isNotEmpty()) {
             repository.pruneUninstalledPackages(apps.map { it.packageName }.toSet())
         }
@@ -565,10 +568,13 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
 
     // Stores & Local APK Installer
     fun openStoreProvider(provider: StoreProviderInfo) {
+        if (provider.id == "nexus_store") {
+            navigateTo(AppScreen.NEXUS_STORE)
+            return
+        }
         val result = when (provider.id) {
             "google_play" -> PlayStoreProvider().openStore(ctx)
             "aurora_store" -> AuroraStoreProvider().openStore(ctx)
-            "nexus_store" -> Result.failure(UnsupportedOperationException("NEXUS Store llegará en una futura versión."))
             else -> Result.success(Unit)
         }
         result.onFailure {

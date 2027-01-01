@@ -32,6 +32,7 @@ import com.example.nexus.core.model.LayoutProfile
 import com.example.nexus.core.model.ThemeMode
 import com.example.nexus.desktop.DesktopModeInfoScreen
 import com.example.nexus.ecosystem.EcosystemScreen
+import com.example.nexus.store.NexusStoreScreen
 import com.example.nexus.ui.NexusViewModel
 import com.example.nexus.ui.drawer.AppDrawerOverlay
 import com.example.nexus.ui.home.HomeScreen
@@ -274,6 +275,26 @@ class MainActivity : ComponentActivity() {
                                     viewModel.updateSettings { it.copy(themeMode = mode) }
                                 },
                                 onUpdateSettings = viewModel::updateSettings
+                            )
+
+                            AppScreen.NEXUS_STORE -> NexusStoreScreen(
+                                installedApps = installedApps,
+                                stores = storeCatalog,
+                                updateState = updateState,
+                                localApkInspection = localApkInspection,
+                                onBack = viewModel::navigateBackHome,
+                                onRefresh = {
+                                    viewModel.reloadApps()
+                                    viewModel.checkForUpdates(silent = false)
+                                },
+                                onLaunchApp = { app -> viewModel.launchApp(app.packageName, app.activityName) },
+                                onOpenExternalUrl = viewModel::openReleasePage,
+                                onOpenStoreProvider = viewModel::openStoreProvider,
+                                onOpenUpdater = { viewModel.navigateTo(AppScreen.UPDATE_CENTER) },
+                                onOpenAiOptional = { viewModel.navigateTo(AppScreen.AI_ASSISTANT) },
+                                onSelectApkUri = viewModel::inspectSelectedApkUri,
+                                onConfirmInstallApk = viewModel::installInspectedApk,
+                                onClearApkInspection = viewModel::clearLocalApkInspection
                             )
                         }
                     }

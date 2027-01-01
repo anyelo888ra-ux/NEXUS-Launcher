@@ -13,7 +13,9 @@ const TRUSTED_DOWNLOAD_HOSTS = new Set([
   'sourceforge.net',
   'downloads.sourceforge.net',
   'www.android-x86.org',
-  'blissos.org'
+  'blissos.org',
+  'download.virtualbox.org',
+  'www.virtualbox.org'
 ]);
 
 const MAX_ISO_BYTES = 6 * 1024 * 1024 * 1024; // 6 GB
@@ -75,7 +77,7 @@ function downloadFileWithProgress({ url, destinationPath, onProgress, signal, ma
 
     fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
 
-    const req = https.get(url, { headers: { 'User-Agent': 'NEXUS-Desktop/1.0' } }, (res) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'NEXUS-Desktop/2.0' } }, (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         const nextUrl = new URL(res.headers.location, url).toString();
         res.resume();

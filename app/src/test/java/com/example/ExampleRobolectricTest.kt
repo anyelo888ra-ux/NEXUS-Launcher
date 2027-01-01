@@ -116,8 +116,21 @@ class ExampleRobolectricTest {
             )
 
             repo.seedInitialWorkspaceIfEmpty(listOf(appKeep, appGone))
-            assertTrue(repo.desktopItems.first().isNotEmpty())
+            val seededTypes = repo.desktopItems.first().map { it.type }.toSet()
+            assertTrue(DesktopItemType.SHORTCUT_NEXUS_STORE in seededTypes)
+            assertTrue(DesktopItemType.SHORTCUT_ECOSYSTEM in seededTypes)
+            assertTrue(DesktopItemType.SHORTCUT_WALLPAPERS in seededTypes)
+            assertTrue(DesktopItemType.SHORTCUT_UPDATER in seededTypes)
+            assertTrue(DesktopItemType.SHORTCUT_SETTINGS in seededTypes)
+            assertTrue(DesktopItemType.SHORTCUT_APPS in seededTypes)
+            assertTrue(DesktopItemType.SHORTCUT_AI in seededTypes)
+            assertTrue(DesktopItemType.SHORTCUT_DESKTOP_MODE in seededTypes)
             assertTrue(repo.widgets.first().isNotEmpty())
+
+            // Re-running syncBuiltInShortcutsV2 must not duplicate existing built-in icons
+            val countBeforeSync = repo.desktopItems.first().size
+            repo.syncBuiltInShortcutsV2()
+            assertEquals(countBeforeSync, repo.desktopItems.first().size)
 
             // Prevent duplicate desktop entry, allow adding to dock separately
             assertTrue(repo.addAppToHome(appExtra, page = 0, isInDock = false))

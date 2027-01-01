@@ -132,7 +132,9 @@ enum class DesktopItemType {
     SHORTCUT_WALLPAPERS,
     SHORTCUT_UPDATER,
     SHORTCUT_DESKTOP_MODE,
-    SHORTCUT_ECOSYSTEM
+    SHORTCUT_ECOSYSTEM,
+    SHORTCUT_NEXUS_STORE,
+    SHORTCUT_AI
 }
 
 @Immutable
@@ -160,7 +162,7 @@ data class AppFolder(
 enum class NexusBuiltInWidgetType(val label: String, val subtitle: String) {
     CLOCK_WEATHER_STATUS("Reloj NEXUS", "Hora, fecha y estado rápido"),
     DEVICE_PULSE("Pulso del dispositivo", "Memoria RAM, batería y almacenamiento"),
-    QUICK_HUB("Centro rápido", "Acceso directo a Apps, Ajustes, Fondos y Actualizador")
+    QUICK_HUB("Centro rápido", "Acceso directo a Store, Apps, Ajustes, Fondos y Actualizador")
 }
 
 @Immutable
@@ -252,6 +254,7 @@ data class LauncherSettings(
     val updateChannel: UpdateChannel = UpdateChannel.STABLE,
     val desktopPageCount: Int = 2,
     val initialSeedDone: Boolean = false,
+    val builtInShortcutsSyncedV2: Boolean = false,
 
     // Iconos y animaciones avanzadas
     val iconPackStyle: IconPackStyle = IconPackStyle.SYSTEM,
@@ -277,7 +280,8 @@ enum class AppScreen {
     UPDATE_CENTER,
     DESKTOP_MODE_INFO,
     ECOSYSTEM,
-    AI_ASSISTANT
+    AI_ASSISTANT,
+    NEXUS_STORE
 }
 
 @Immutable

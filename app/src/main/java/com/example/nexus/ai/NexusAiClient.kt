@@ -60,6 +60,8 @@ object NexusAiClient {
                 AiProposedAction("Abrir Fondos", "Ir a Wallpaper Manager.", targetScreen = AppScreen.WALLPAPER_MANAGER)
             text.contains("ajuste") || text.contains("configur") || text.contains("setting") ->
                 AiProposedAction("Abrir NEXUS Settings", "Ir al centro de configuración de 12 categorías.", targetScreen = AppScreen.SETTINGS)
+            text.contains("store") || text.contains("tienda") ->
+                AiProposedAction("Abrir NEXUS Store", "Ir al catálogo curado de apps y verificador APK SHA-256.", targetScreen = AppScreen.NEXUS_STORE)
             text.contains("app") || text.contains("instal") ->
                 AiProposedAction("Abrir NEXUS Apps", "Ir al gestor de aplicaciones e instalador APK.", targetScreen = AppScreen.APPS_MANAGER)
             text.contains("ecosistema") || text.contains("browser") || text.contains("search") ->

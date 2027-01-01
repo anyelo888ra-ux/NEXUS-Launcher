@@ -87,6 +87,7 @@ class SettingsStore(private val context: Context) {
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val DESKTOP_PAGE_COUNT = intPreferencesKey("desktop_page_count")
         val INITIAL_SEED_DONE = booleanPreferencesKey("initial_seed_done")
+        val BUILT_IN_SHORTCUTS_SYNCED_V2 = booleanPreferencesKey("built_in_shortcuts_synced_v2")
         val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
         val ICON_PACK_STYLE = stringPreferencesKey("icon_pack_style")
         val ANIMATION_SPEED = stringPreferencesKey("animation_speed")
@@ -165,6 +166,7 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.AUTO_CHECK_UPDATES] = updated.autoCheckUpdates
             prefs[Keys.DESKTOP_PAGE_COUNT] = updated.desktopPageCount
             prefs[Keys.INITIAL_SEED_DONE] = updated.initialSeedDone
+            prefs[Keys.BUILT_IN_SHORTCUTS_SYNCED_V2] = updated.builtInShortcutsSyncedV2
             prefs[Keys.UPDATE_CHANNEL] = updated.updateChannel.name
             prefs[Keys.ICON_PACK_STYLE] = updated.iconPackStyle.name
             prefs[Keys.ANIMATION_SPEED] = updated.animationSpeed.name
@@ -237,6 +239,7 @@ class SettingsStore(private val context: Context) {
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             desktopPageCount = prefs[Keys.DESKTOP_PAGE_COUNT] ?: 2,
             initialSeedDone = prefs[Keys.INITIAL_SEED_DONE] ?: false,
+            builtInShortcutsSyncedV2 = prefs[Keys.BUILT_IN_SHORTCUTS_SYNCED_V2] ?: false,
             updateChannel = safeEnum(prefs[Keys.UPDATE_CHANNEL], UpdateChannel.STABLE),
             iconPackStyle = safeEnum(prefs[Keys.ICON_PACK_STYLE], IconPackStyle.SYSTEM),
             animationSpeed = safeEnum(prefs[Keys.ANIMATION_SPEED], AnimationSpeed.NORMAL),

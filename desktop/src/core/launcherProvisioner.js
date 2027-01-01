@@ -325,8 +325,43 @@ async function restoreStockLauncher({
   return { ok: true, restoredPackage: stockPackage, mode };
 }
 
+async function installAnyApk({ adbBin, serial, apkPath, execAdb = defaultExecAdb }) {
+  if (!adbBin) throw new Error('ADB no está disponible.');
+  if (!isValidSerial(serial)) throw new Error('Serial ADB inválido.');
+  if (!apkPath || !fs.existsSync(apkPath) || !String(apkPath).toLowerCase().endsWith('.apk')) {
+    throw new Error('Selecciona un archivo APK válido.');
+  }
+  if (serial.includes(':')) {
+    await execAdb(adbBin, ['connect', serial], 15000).catch(() => {});
+  }
+  const res = await execAdb(adbBin, ['-s', serial, 'install', '-r', '-g', apkPath], 120000);
+  return { ok: true, apkName: path.basename(apkPath), output: (res.stdout || '').trim() };
+}
+
+const SAFE_ADB_ACTIONS = {
+  home: ['shell', 'am', 'start', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.HOME'],
+  settings: ['shell', 'am', 'start', '-a', 'android.settings.SETTINGS'],
+  shell_id: ['shell', 'id'],
+  packages_home: ['shell', 'cmd', 'package', 'query-activities', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.HOME'],
+  android_version: ['shell', 'getprop', 'ro.build.version.release'],
+  reboot: ['reboot']
+};
+
+async function runSafeAdbQuickAction({ adbBin, serial, action, execAdb = defaultExecAdb }) {
+  if (!adbBin) throw new Error('ADB no está disponible.');
+  if (!isValidSerial(serial)) throw new Error('Serial ADB inválido.');
+  const args = SAFE_ADB_ACTIONS[action];
+  if (!args) throw new Error(`Acción ADB no permitida: "${action}".`);
+  if (serial.includes(':')) {
+    await execAdb(adbBin, ['connect', serial], 15000).catch(() => {});
+  }
+  const { stdout, stderr } = await execAdb(adbBin, ['-s', serial, ...args], 20000);
+  return { ok: true, action, output: (stdout || stderr || 'Comando ejecutado').trim() };
+}
+
 module.exports = {
   NEXUS_PACKAGE,
+  SAFE_ADB_ACTIONS,
   isValidPackageName,
   isValidSerial,
   extractSha256FromNotes,
@@ -338,5 +373,7 @@ module.exports = {
   buildRestoreStockLauncherArgs,
   listAdbDevices,
   provisionNexusLauncherInVm,
-  restoreStockLauncher
+  restoreStockLauncher,
+  installAnyApk,
+  runSafeAdbQuickAction
 };

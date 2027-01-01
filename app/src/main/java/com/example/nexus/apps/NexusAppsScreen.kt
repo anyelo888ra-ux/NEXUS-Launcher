@@ -386,6 +386,7 @@ fun NexusAppsScreen(
                                             ) {
                                                 Text(
                                                     when {
+                                                        store.id == "nexus_store" -> "Abrir tienda"
                                                         store.isInstalled -> "Abrir"
                                                         store.fallbackUrl != null -> "Abrir web"
                                                         else -> "Próximamente"

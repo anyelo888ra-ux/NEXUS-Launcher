@@ -204,7 +204,7 @@ private fun EcosystemOverviewTab(
                         Text("NEXUS Desktop (Windows 10/11)", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(
-                        "Administrador de máquinas virtuales Android (Android-x86 / Bliss OS vía QEMU) y conexión con NEXUS Search Backend.",
+                        "Administrador de máquinas virtuales Android (Android-x86 / Bliss OS vía Oracle VirtualBox) y conexión con NEXUS Search Backend.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -1,7 +1,12 @@
 {
   "name": "nexus-desktop",
-  "version": "1.0.0",
-  "description": "NEXUS Desktop — Administrador oficial para Windows 10/11 de máquinas virtuales Android (Android-x86 / Bliss OS vía QEMU).",
+  "version": "2.0.0-dev.2",
+  "description": "NEXUS Desktop — Administrador oficial para Windows 10/11 de Android virtual basado exclusivamente en Oracle VirtualBox, con instalador personalizado, asistente integrado, snapshots y aprovisionamiento root de NEXUS Launcher.",
+  "author": {
+    "name": "anyelo888ra-ux (NEXUS Ecosystem)",
+    "url": "https://github.com/anyelo888ra-ux/NEXUS-Launcher"
+  },
+  "homepage": "https://github.com/anyelo888ra-ux/NEXUS-Launcher/releases/tag/v2.0.0-dev.2",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
@@ -16,11 +21,15 @@
   "build": {
     "appId": "ai.nexus.desktop",
     "productName": "NEXUS Desktop",
+    "copyright": "Copyright © 2026-2027 NEXUS Ecosystem (anyelo888ra-ux). VirtualBox © Oracle Corporation.",
     "directories": {
-      "output": "dist"
+      "output": "dist",
+      "buildResources": "build"
     },
     "files": [
       "src/**/*",
+      "build/icon.png",
+      "build/icon.ico",
       "package.json"
     ],
     "extraResources": [
@@ -30,14 +39,32 @@
       }
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         "nsis",
         "portable"
-      ]
+      ],
+      "artifactName": "NEXUS-Desktop-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "NEXUS-Desktop-Portable-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "NEXUS Desktop",
+      "language": "1034",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "installerHeader": "build/installerHeader.bmp",
+      "license": "build/license-credits.txt",
+      "include": "build/installer.nsh",
+      "deleteAppDataOnUninstall": false
     }
   }
 }

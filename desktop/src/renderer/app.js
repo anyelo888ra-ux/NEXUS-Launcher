@@ -1,425 +1,561 @@
+'use strict';
+
+const V = window.NEXUS_VIEWS;
+const api = window.nexusDesktop;
+
 let state = null;
 let currentTab = 'dashboard';
 let selectedProvisionVmId = '';
 let selectedApkPath = null;
 let provisionSteps = [];
-let downloadProgress = null;
+let progressMap = {};
+let vboxRelease = null;
+let lastVboxExePath = null;
+let lastExtPackPath = null;
+let activeSnapVmId = null;
+let snapshots = [];
+let adbOutput = '';
+let logFilter = 'all';
+let updateStatusText = '';
+let toastTimer = null;
 
-const fmtBytes = (b) => `${((b || 0) / (1024 * 1024)).toFixed(1)} MB`;
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const wizard = {
+  step: 1,
+  vmName: 'NEXUS Android',
+  imageId: '',
+  profile: 'balanced',
+  ramMb: 3072,
+  cpuCores: 2,
+  diskGb: 16,
+  adbPort: 5555,
+  resolution: '1280x720',
+  isoPath: null,
+  channel: 'development',
+  replaceStockMode: 'disable',
+  autoProvisionOnInstall: true
+};
+
+function showToast(message, type = 'info') {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = message;
+  el.className = `toast show ${type === 'error' ? 'err' : type === 'ok' ? 'ok' : ''}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3600);
+}
+
+function updateTitlebar() {
+  if (!state) return;
+  document.getElementById('tbVersion').textContent = `v${state.version}`;
+  const pill = document.getElementById('tbVboxPill');
+  const text = document.getElementById('tbVboxText');
+  const ok = Boolean(state.hardware.effectiveVboxPath);
+  pill.className = `tb-pill ${ok ? 'ok' : 'warn'}`;
+  text.textContent = ok
+    ? `VirtualBox ${state.hardware.vboxVersion || 'listo'}`
+    : 'Instalar VirtualBox';
+}
 
 function switchTab(tab) {
   currentTab = tab;
-  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('#sidebarNav button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
   render();
 }
 
-async function loadState() {
-  state = await window.nexusDesktop.getInitialState();
+async function loadState({ initial = false } = {}) {
+  state = await api.getInitialState();
   document.body.classList.toggle('light', state.settings.theme === 'light');
+
   if (!selectedProvisionVmId && state.vms.length > 0) {
     selectedProvisionVmId = state.vms[0].id;
   }
+  if (!wizard.imageId && state.compatibleImages.length > 0) {
+    wizard.imageId = state.compatibleImages[0].id;
+    wizard.ramMb = state.hardware.recommendations.recommendedRamMb;
+    wizard.cpuCores = state.hardware.recommendations.recommendedCpuCores;
+    wizard.channel = state.settings.updateChannel || 'development';
+    wizard.replaceStockMode = state.settings.stockLauncherAction || 'disable';
+  }
+  updateTitlebar();
+
+  // En el primer arranque, abrir el instalador/asistente propio de NEXUS Desktop
+  if (initial && !state.settings.setupCompleted && state.vms.length === 0) {
+    switchTab('installer');
+    return;
+  }
   render();
 }
 
-function renderStepList() {
-  if (provisionSteps.length === 0) return '<div class="mono">Aún no se ha ejecutado ningún aprovisionamiento en esta sesión.</div>';
-  return `<div class="step-list">${provisionSteps.map((s) => {
-    const cls = s.status === 'done' ? 'ok' : s.status === 'warn' ? 'warn' : s.status === 'error' ? 'err' : '';
-    return `<div class="step-item"><span><strong>${esc(s.step)}</strong> — ${esc(s.detail)}</span><span class="badge ${cls}">${esc(s.status)}</span></div>`;
-  }).join('')}</div>`;
-}
-
 function render() {
-  const el = document.getElementById('content');
   if (!state) return;
-  const hw = state.hardware;
+  const host = document.getElementById('content');
+  const ctx = {
+    state,
+    wizard,
+    progressMap,
+    vboxRelease,
+    lastVboxExePath,
+    lastExtPackPath,
+    activeSnapVmId,
+    snapshots,
+    selectedProvisionVmId,
+    selectedApkPath,
+    provisionSteps,
+    adbOutput,
+    logFilter,
+    updateStatusText
+  };
 
-  if (currentTab === 'dashboard') {
-    el.innerHTML = `
-      <h1>Panel principal</h1>
-      <p class="subtitle">NEXUS Desktop v${esc(state.version)} · Android virtual con QEMU (hipervisor propio) o VirtualBox + aprovisionamiento root de NEXUS Launcher</p>
-      <div class="grid">
-        <div class="card"><small>RAM total / libre</small><div class="kpi">${Math.round(hw.totalRamMb / 1024)} GB / ${Math.round(hw.freeRamMb / 1024)} GB</div></div>
-        <div class="card"><small>Núcleos CPU</small><div class="kpi">${hw.cpuCores} · ${esc(hw.arch)}</div></div>
-        <div class="card"><small>Virtualización</small><div class="kpi">${esc(hw.virtualization.accelerator.toUpperCase())}</div><div class="mono">${esc(hw.virtualization.label)}</div></div>
-        <div class="card"><small>VMs registradas</small><div class="kpi">${state.vms.length}</div></div>
-      </div>
-      <div class="card">
-        <h3>Motores y herramientas detectadas</h3>
-        <div class="row">
-          <span class="badge ${hw.qemuInstalled ? 'ok' : 'warn'}">QEMU propio: ${hw.qemuInstalled ? 'Listo' : 'No detectado'}</span>
-          <span class="badge ${hw.effectiveVboxPath ? 'ok' : 'warn'}">VirtualBox: ${hw.effectiveVboxPath ? 'Listo' : 'No detectado'}</span>
-          <span class="badge ${hw.effectiveAdbPath ? 'ok' : 'warn'}">ADB: ${hw.effectiveAdbPath ? 'Listo' : 'No detectado'}</span>
-        </div>
-        <p style="margin-top:12px">Perfil sugerido: <strong>${esc(hw.recommendations.recommendedProfile)}</strong> · Android ${esc(hw.recommendations.recommendedAndroidVersion)} · ${hw.recommendations.recommendedRamMb} MB RAM · ${hw.recommendations.recommendedCpuCores} núcleos.</p>
-        ${hw.recommendations.notes.map((n) => `<p class="mono">• ${esc(n)}</p>`).join('')}
-        <div class="row" style="margin-top:12px">
-          <button class="btn" id="goWizard">Crear VM Android</button>
-          <button class="btn secondary" id="goProvision">Aprovisionar NEXUS (Root)</button>
-        </div>
-      </div>`;
-    document.getElementById('goWizard').onclick = () => switchTab('wizard');
-    document.getElementById('goProvision').onclick = () => switchTab('provision');
-    return;
+  let html = '';
+  switch (currentTab) {
+    case 'dashboard': html = V.renderDashboard(ctx); break;
+    case 'installer': html = V.renderInstallerWizard(ctx); break;
+    case 'virtualbox': html = V.renderVirtualBoxHub(ctx); break;
+    case 'vms': html = V.renderVms(ctx); break;
+    case 'provision': html = V.renderProvision(ctx); break;
+    case 'downloads': html = V.renderDownloads(ctx); break;
+    case 'storage': html = V.renderStorage(ctx); break;
+    case 'system': html = V.renderSystem(ctx); break;
+    case 'logs': html = V.renderLogs(ctx); break;
+    case 'updates': html = V.renderUpdates(ctx); break;
+    case 'settings': html = V.renderSettings(ctx); break;
+    case 'credits': html = V.renderCredits(ctx); break;
+    default: html = V.renderDashboard(ctx);
   }
 
-  if (currentTab === 'vms') {
-    el.innerHTML = `
-      <h1>Máquinas virtuales Android</h1>
-      <p class="subtitle">Inicia, detén, aprovisiona NEXUS Launcher con root o elimina tus instancias QEMU / VirtualBox.</p>
-      ${state.vms.length === 0 ? '<div class="card">Aún no hay máquinas virtuales. Usa el Asistente de instalación.</div>' : state.vms.map((vm) => `
-        <div class="card">
-          <div class="row" style="justify-content:space-between">
-            <div>
-              <strong>${esc(vm.name)}</strong>
-              <span class="badge ${vm.status === 'running' ? 'ok' : ''}">${esc(vm.status)}</span>
-              <span class="badge">${vm.hypervisor === 'virtualbox' ? 'VirtualBox' : 'QEMU propio'}</span>
-              ${vm.nexusProvisioned ? '<span class="badge ok">NEXUS instalado</span>' : ''}
-              <div class="mono">Android ${esc(vm.androidVersion)} · ${esc(vm.architecture)} · ${vm.ramMb} MB RAM · ${vm.cpuCores} CPU · ${vm.diskGb} GB · ADB :${esc(vm.adbPort || 5555)}</div>
-              ${vm.stockLauncherPackage ? `<div class="mono">Launcher anterior guardado: ${esc(vm.stockLauncherPackage)} (${esc(vm.replaceStockMode)})</div>` : ''}
-            </div>
-            <div class="row">
-              ${vm.status === 'running'
-                ? `<button class="btn secondary" data-stop="${esc(vm.id)}">Detener</button>`
-                : `<button class="btn" data-start="${esc(vm.id)}">Iniciar</button>
-                   <button class="btn secondary" data-iso="${esc(vm.id)}">Arrancar ISO</button>`}
-              <button class="btn secondary" data-prov="${esc(vm.id)}">Instalar NEXUS (Root)</button>
-              <button class="btn danger" data-del="${esc(vm.id)}" data-name="${esc(vm.name)}">Eliminar</button>
-            </div>
-          </div>
-        </div>`).join('')}`;
-    el.querySelectorAll('[data-start]').forEach((b) => b.onclick = async () => {
-      try { await window.nexusDesktop.startVm(b.dataset.start); loadState(); } catch (err) { alert(err.message); }
-    });
-    el.querySelectorAll('[data-iso]').forEach((b) => b.onclick = async () => {
-      try { await window.nexusDesktop.startVm(b.dataset.iso, { bootFromIso: true }); loadState(); } catch (err) { alert(err.message); }
-    });
-    el.querySelectorAll('[data-stop]').forEach((b) => b.onclick = async () => {
-      try { await window.nexusDesktop.stopVm(b.dataset.stop); loadState(); } catch (err) { alert(err.message); }
-    });
-    el.querySelectorAll('[data-prov]').forEach((b) => b.onclick = () => {
-      selectedProvisionVmId = b.dataset.prov;
-      switchTab('provision');
-    });
-    el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
-      if (confirm(`¿Eliminar definitivamente la máquina virtual "${b.dataset.name}" y su disco?`)) {
-        await window.nexusDesktop.deleteVm(b.dataset.del, { confirmed: true, removeFiles: true });
-        loadState();
-      }
-    });
-    return;
-  }
+  host.innerHTML = `<div class="content-inner">${html}</div>`;
+  bindTabEvents();
+}
 
-  if (currentTab === 'wizard') {
-    el.innerHTML = `
-      <h1>Asistente de instalación Android</h1>
-      <p class="subtitle">${esc(state.catalogPolicy)}</p>
-      <div class="card">
-        <h3>Imágenes compatibles y verificadas</h3>
-        ${state.compatibleImages.map((img) => `
-          <div style="border-top:1px solid var(--line);padding:12px 0">
-            <div class="row" style="justify-content:space-between">
-              <div>
-                <strong>${esc(img.name)}</strong> <span class="badge ${img.compatible ? 'ok' : 'warn'}">${esc(img.architecture)}</span>
-                <div class="mono">Descarga ~${img.downloadSizeMb} MB · Disco ${img.recommendedDiskGb} GB · RAM mín ${img.minRamMb} MB · ${esc(img.project)}</div>
-                <div class="mono">Checksum: ${img.checksum ? `${esc(img.checksumType)}: ${esc(img.checksum)}` : 'Verificar manualmente en la página oficial'}</div>
-              </div>
-              <button class="btn secondary" data-open="${esc(img.downloadSourcePage)}">Abrir fuente oficial</button>
-            </div>
-          </div>`).join('')}
-      </div>
-      <form id="vmForm" class="card">
-        <h3>Crear nueva máquina virtual para NEXUS Launcher</h3>
-        <label>Nombre</label><input id="vmName" value="NEXUS Android" required />
-        <label>Hipervisor</label>
-        <select id="vmHypervisor">
-          <option value="qemu" ${state.settings.defaultHypervisor !== 'virtualbox' ? 'selected' : ''}>QEMU (Hipervisor propio: WHPX / KVM / TCG) ${hw.qemuInstalled ? '✓' : '— no detectado'}</option>
-          <option value="virtualbox" ${state.settings.defaultHypervisor === 'virtualbox' ? 'selected' : ''}>Oracle VirtualBox ${hw.effectiveVboxPath ? '✓' : '— no detectado'}</option>
-        </select>
-        <label>Versión Android verificada</label>
-        <select id="vmImage">${state.compatibleImages.map((i) => `<option value="${esc(i.id)}" data-ver="${esc(i.androidVersion)}" data-arch="${esc(i.architecture)}" data-ram="${i.recommendedRamMb}" data-cpu="${i.minCpuCores}" data-disk="${i.recommendedDiskGb}">${esc(i.name)} (${esc(i.architecture)})</option>`).join('')}</select>
-        <label>Perfil</label>
-        <select id="vmProfile"><option value="low_power">Bajo consumo</option><option value="balanced" selected>Equilibrado</option><option value="performance">Rendimiento</option></select>
-        <label>RAM (MB)</label><input id="vmRam" type="number" min="1024" value="${hw.recommendations.recommendedRamMb}" />
-        <label>Núcleos CPU</label><input id="vmCpu" type="number" min="1" max="${hw.cpuCores}" value="${hw.recommendations.recommendedCpuCores}" />
-        <label>Disco virtual (GB)</label><input id="vmDisk" type="number" min="8" value="16" />
-        <label>Puerto ADB local (NAT hostfwd)</label><input id="vmAdbPort" type="number" min="1024" max="65535" value="5555" />
-        <label>Resolución</label><select id="vmRes"><option>1024x600</option><option selected>1280x720</option><option>1600x900</option><option>1920x1080</option></select>
-        <label class="check-row"><input id="vmAutoProv" type="checkbox" ${state.settings.autoProvisionNexusOnInstall ? 'checked' : ''} /> Al terminar la instalación de Android, abrir el aprovisionador de NEXUS Launcher (root)</label>
-        <label>Al instalar NEXUS Launcher, ¿qué hacer con el launcher por defecto de la VM?</label>
-        <select id="vmReplaceMode">
-          <option value="disable" ${state.settings.stockLauncherAction === 'disable' ? 'selected' : ''}>Desactivar launcher por defecto (reversible con root/ADB — recomendado)</option>
-          <option value="uninstall_user0" ${state.settings.stockLauncherAction === 'uninstall_user0' ? 'selected' : ''}>Desinstalar launcher por defecto para usuario 0 (root)</option>
-          <option value="keep" ${state.settings.stockLauncherAction === 'keep' ? 'selected' : ''}>Conservar ambos launchers</option>
-        </select>
-        <div class="row" style="margin-top:14px">
-          <button type="button" class="btn secondary" id="pickIsoBtn">Seleccionar ISO local</button>
-          <span id="isoLabel" class="mono">Sin ISO seleccionada</span>
-        </div>
-        <div style="margin-top:16px"><button type="submit" class="btn">Crear máquina virtual</button></div>
-      </form>`;
-    el.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => window.nexusDesktop.openExternal(b.dataset.open));
-    let isoPath = null;
-    document.getElementById('pickIsoBtn').onclick = async () => {
-      isoPath = await window.nexusDesktop.pickIso();
-      document.getElementById('isoLabel').textContent = isoPath || 'Sin ISO seleccionada';
-    };
-    document.getElementById('vmForm').onsubmit = async (e) => {
-      e.preventDefault();
-      const opt = document.getElementById('vmImage').selectedOptions[0];
-      const autoProv = document.getElementById('vmAutoProv').checked;
-      try {
-        const vm = await window.nexusDesktop.createVm({
-          name: document.getElementById('vmName').value,
-          hypervisor: document.getElementById('vmHypervisor').value,
-          imageId: opt.value,
-          androidVersion: opt.dataset.ver,
-          architecture: opt.dataset.arch,
-          profile: document.getElementById('vmProfile').value,
-          ramMb: Number(document.getElementById('vmRam').value),
-          cpuCores: Number(document.getElementById('vmCpu').value),
-          diskGb: Number(document.getElementById('vmDisk').value),
-          adbPort: Number(document.getElementById('vmAdbPort').value),
-          resolution: document.getElementById('vmRes').value,
-          autoProvisionOnInstall: autoProv,
-          useRootForLauncherSwap: true,
-          replaceStockMode: document.getElementById('vmReplaceMode').value,
-          isoPath
-        });
-        selectedProvisionVmId = vm.id;
-        switchTab(autoProv ? 'provision' : 'vms');
-        loadState();
-      } catch (err) {
-        alert(err.message);
-      }
-    };
-    return;
-  }
+function captureWizardStep2() {
+  const name = document.getElementById('wizVmName');
+  if (!name) return;
+  wizard.vmName = name.value.trim() || 'NEXUS Android';
+  wizard.imageId = document.getElementById('wizImage').value;
+  wizard.profile = document.getElementById('wizProfile').value;
+  wizard.ramMb = Number(document.getElementById('wizRam').value) || 3072;
+  wizard.cpuCores = Number(document.getElementById('wizCpu').value) || 2;
+  wizard.diskGb = Number(document.getElementById('wizDisk').value) || 16;
+  wizard.adbPort = Number(document.getElementById('wizAdbPort').value) || 5555;
+  wizard.resolution = document.getElementById('wizRes').value || '1280x720';
+}
 
-  if (currentTab === 'provision') {
-    const activeVm = state.vms.find((v) => v.id === selectedProvisionVmId) || null;
-    const defaultSerial = activeVm ? `127.0.0.1:${activeVm.adbPort || 5555}` : '127.0.0.1:5555';
-    el.innerHTML = `
-      <h1>Aprovisionar NEXUS Launcher (Root en VM)</h1>
-      <p class="subtitle">Descarga el APK oficial desde GitHub Releases, activa root dentro de tu VM Android, instala NEXUS Launcher y reemplaza el launcher por defecto de forma segura.</p>
-      <div class="callout">
-        <strong>Alcance y seguridad:</strong> los permisos de root se aplican únicamente dentro de la máquina virtual Android seleccionada (nunca en tu Windows). NEXUS guarda el nombre del launcher anterior para poder restaurarlo si lo necesitas.
-      </div>
-      <div class="card">
-        <h3>1. Destino (VM Android o ADB local)</h3>
-        <label>Máquina virtual registrada</label>
-        <select id="provVm">
-          <option value="">Conexión manual ADB</option>
-          ${state.vms.map((vm) => `<option value="${esc(vm.id)}" ${vm.id === selectedProvisionVmId ? 'selected' : ''}>${esc(vm.name)} (${vm.hypervisor === 'virtualbox' ? 'VirtualBox' : 'QEMU'} · Android ${esc(vm.androidVersion)} · :${esc(vm.adbPort || 5555)})</option>`).join('')}
-        </select>
-        <label>Dirección / serial ADB</label>
-        <div class="row">
-          <input id="provSerial" value="${esc(defaultSerial)}" />
-          <button class="btn secondary" id="btnListAdb" type="button">Detectar ADB</button>
-        </div>
-        <div id="adbDevicesOut" class="mono" style="margin-top:8px"></div>
-      </div>
+function captureWizardStep3() {
+  const ch = document.getElementById('wizChannel');
+  if (!ch) return;
+  wizard.channel = ch.value;
+  wizard.replaceStockMode = document.getElementById('wizReplaceMode').value;
+  wizard.autoProvisionOnInstall = document.getElementById('wizAutoProv').checked;
+}
 
-      <div class="card">
-        <h3>2. APK de NEXUS Launcher</h3>
-        <label>Canal de GitHub Releases</label>
-        <select id="provChannel">
-          <option value="stable" ${state.settings.updateChannel === 'stable' ? 'selected' : ''}>Stable</option>
-          <option value="beta" ${state.settings.updateChannel === 'beta' ? 'selected' : ''}>Beta</option>
-          <option value="development" ${state.settings.updateChannel === 'development' ? 'selected' : ''}>Development</option>
-        </select>
-        <div class="row" style="margin-top:12px">
-          <button class="btn" id="btnDlApk" type="button">Descargar APK oficial (SHA-256)</button>
-          <button class="btn secondary" id="btnPickApk" type="button">Usar APK local</button>
-        </div>
-        <div id="apkStatus" class="mono" style="margin-top:10px">${selectedApkPath ? `APK listo: ${esc(selectedApkPath)}` : 'Ningún APK seleccionado todavía (puedes descargarlo automáticamente al ejecutar).'}</div>
-        ${downloadProgress ? `<div class="progress-bar"><div style="width:${downloadProgress.percent || 0}%"></div></div><div class="mono">${fmtBytes(downloadProgress.downloadedBytes)} / ${fmtBytes(downloadProgress.totalBytes)} (${downloadProgress.percent ?? 0}%)</div>` : ''}
-      </div>
+function bindTabEvents() {
+  // Dashboard
+  const byId = (id) => document.getElementById(id);
+  if (byId('heroWizardBtn')) byId('heroWizardBtn').onclick = () => switchTab('installer');
+  if (byId('heroVboxBtn')) byId('heroVboxBtn').onclick = () => switchTab('virtualbox');
+  if (byId('qaVms')) byId('qaVms').onclick = () => switchTab('vms');
+  if (byId('qaProvision')) byId('qaProvision').onclick = () => switchTab('provision');
+  if (byId('qaRelease')) byId('qaRelease').onclick = () => api.openExternal(state.latestReleaseUrl);
+  if (byId('qaCredits')) byId('qaCredits').onclick = () => switchTab('credits');
 
-      <div class="card">
-        <h3>3. Permisos de root y cambio de launcher</h3>
-        <label class="check-row"><input id="provUseRoot" type="checkbox" checked /> Solicitar permisos de root en la VM Android (adb root / su)</label>
-        <label>Acción sobre el launcher por defecto de la VM</label>
-        <select id="provReplaceMode">
-          <option value="disable" ${(activeVm?.replaceStockMode || state.settings.stockLauncherAction) === 'disable' ? 'selected' : ''}>Desactivar launcher por defecto (reversible — recomendado)</option>
-          <option value="uninstall_user0" ${(activeVm?.replaceStockMode || state.settings.stockLauncherAction) === 'uninstall_user0' ? 'selected' : ''}>Desinstalar launcher por defecto para usuario 0 (root)</option>
-          <option value="keep" ${(activeVm?.replaceStockMode || state.settings.stockLauncherAction) === 'keep' ? 'selected' : ''}>Conservar ambos y solo establecer NEXUS como inicio</option>
-        </select>
-        <label class="check-row"><input id="provConfirm" type="checkbox" /> Confirmo que deseo instalar NEXUS Launcher y reemplazar el launcher por defecto dentro de esta VM Android.</label>
-        <div class="row" style="margin-top:14px">
-          <button class="btn" id="btnRunProvision" type="button">Instalar y cambiar launcher ahora</button>
-          ${activeVm?.stockLauncherPackage ? `<button class="btn secondary" id="btnRestoreStock" type="button">Restaurar ${esc(activeVm.stockLauncherPackage)}</button>` : ''}
-        </div>
-      </div>
-
-      <div class="card">
-        <h3>Progreso de ejecución</h3>
-        <div id="provStepsBox">${renderStepList()}</div>
-      </div>`;
-
-    document.getElementById('provVm').onchange = (e) => {
-      selectedProvisionVmId = e.target.value;
+  // Asistente NEXUS
+  document.querySelectorAll('[data-wiz-step]').forEach((el) => {
+    el.onclick = () => {
+      captureWizardStep2();
+      captureWizardStep3();
+      wizard.step = Number(el.dataset.wizStep);
       render();
     };
-    document.getElementById('btnListAdb').onclick = async () => {
-      try {
-        const list = await window.nexusDesktop.listAdbDevices();
-        document.getElementById('adbDevicesOut').textContent = list.length === 0
-          ? 'No hay dispositivos ADB conectados todavía. Inicia la VM y activa Depuración USB/ADB.'
-          : list.map((d) => `${d.serial} (${d.state})`).join(' · ');
-      } catch (err) {
-        document.getElementById('adbDevicesOut').textContent = `Error: ${err.message}`;
-      }
-    };
-    document.getElementById('btnPickApk').onclick = async () => {
-      const picked = await window.nexusDesktop.pickApk();
-      if (picked) {
-        selectedApkPath = picked;
-        render();
-      }
-    };
-    document.getElementById('btnDlApk').onclick = async () => {
-      const channel = document.getElementById('provChannel').value;
-      document.getElementById('apkStatus').textContent = 'Consultando GitHub Releases y descargando APK...';
-      try {
-        const res = await window.nexusDesktop.downloadNexusApk({ channel });
-        selectedApkPath = res.apkPath;
-        downloadProgress = null;
-        render();
-      } catch (err) {
-        downloadProgress = null;
-        document.getElementById('apkStatus').textContent = `Error al descargar APK: ${err.message}`;
-      }
-    };
-    document.getElementById('btnRunProvision').onclick = async () => {
-      const replaceStockMode = document.getElementById('provReplaceMode').value;
-      const confirmed = document.getElementById('provConfirm').checked;
-      if (replaceStockMode !== 'keep' && !confirmed) {
-        alert('Marca la casilla de confirmación antes de desactivar o desinstalar el launcher por defecto.');
-        return;
-      }
-      provisionSteps = [];
+  });
+  if (byId('wizDlVbox')) byId('wizDlVbox').onclick = () => downloadVboxExe();
+  if (byId('wizOpenVboxWeb')) byId('wizOpenVboxWeb').onclick = () => api.openExternal(state.vboxDownloadsPage);
+  if (byId('wizRefresh')) byId('wizRefresh').onclick = () => loadState();
+  if (byId('wizNext1')) byId('wizNext1').onclick = () => { wizard.step = 2; render(); };
+  if (byId('wizPrev2')) byId('wizPrev2').onclick = () => { captureWizardStep2(); wizard.step = 1; render(); };
+  if (byId('wizNext2')) byId('wizNext2').onclick = () => { captureWizardStep2(); wizard.step = 3; render(); };
+  if (byId('wizPickIso')) byId('wizPickIso').onclick = async () => {
+    captureWizardStep2();
+    const picked = await api.pickIso();
+    if (picked) { wizard.isoPath = picked; render(); }
+  };
+  if (byId('wizPrev3')) byId('wizPrev3').onclick = () => { captureWizardStep3(); wizard.step = 2; render(); };
+  if (byId('wizNext3')) byId('wizNext3').onclick = () => { captureWizardStep3(); wizard.step = 4; render(); };
+  if (byId('wizDlApk')) byId('wizDlApk').onclick = async () => {
+    captureWizardStep3();
+    try {
+      showToast('Descargando APK oficial de NEXUS Launcher…');
+      const res = await api.downloadNexusApk({ channel: wizard.channel });
+      selectedApkPath = res.apkPath;
+      delete progressMap['nexus-launcher-apk'];
+      showToast(`APK listo: ${res.apkName}`, 'ok');
       render();
-      try {
-        await window.nexusDesktop.provisionNexus({
-          vmId: selectedProvisionVmId || null,
-          serial: document.getElementById('provSerial').value.trim(),
-          apkPath: selectedApkPath,
-          downloadLatestApk: !selectedApkPath,
-          channel: document.getElementById('provChannel').value,
-          useRoot: document.getElementById('provUseRoot').checked,
-          replaceStockMode,
-          confirmed
-        });
-        await loadState();
-      } catch (err) {
-        provisionSteps.push({ step: 'error', status: 'error', detail: err.message });
-        render();
-      }
-    };
-    const restoreBtn = document.getElementById('btnRestoreStock');
-    if (restoreBtn && activeVm?.stockLauncherPackage) {
-      restoreBtn.onclick = async () => {
-        try {
-          await window.nexusDesktop.restoreStockLauncher({
-            vmId: activeVm.id,
-            serial: document.getElementById('provSerial').value.trim(),
-            stockPackage: activeVm.stockLauncherPackage,
-            mode: activeVm.replaceStockMode || 'disable'
-          });
-          alert(`Launcher restaurado: ${activeVm.stockLauncherPackage}`);
-        } catch (err) {
-          alert(`Error al restaurar: ${err.message}`);
-        }
-      };
+    } catch (err) {
+      delete progressMap['nexus-launcher-apk'];
+      showToast(`Error APK: ${err.message}`, 'error');
+      render();
     }
-    return;
-  }
-
-  if (currentTab === 'downloads') {
-    el.innerHTML = `<h1>Descargas</h1><div class="card">${state.downloads.length === 0 ? 'No hay ISOs ni APKs descargados todavía.' : state.downloads.map((d) => `<div class="mono">${esc(d.fileName)} · ${esc(d.checksum?.reason || '')}</div>`).join('')}</div>`;
-    return;
-  }
-
-  if (currentTab === 'storage') {
-    const s = state.storage;
-    el.innerHTML = `<h1>Almacenamiento</h1><div class="card"><div class="mono">Ruta: ${esc(s.storageDir)}</div><p>Discos VM: <strong>${fmtBytes(s.vmsBytes)}</strong> · Imágenes ISO: <strong>${fmtBytes(s.isosBytes)}</strong> · VMs: <strong>${s.vmCount}</strong></p></div>`;
-    return;
-  }
-
-  if (currentTab === 'system') {
-    el.innerHTML = `<h1>Información del sistema</h1><div class="card"><div class="mono">OS: ${esc(hw.platform)} ${esc(hw.osRelease)} (${esc(hw.arch)})<br>CPU: ${esc(hw.cpuModel)} (${hw.cpuCores} hilos)<br>RAM: ${hw.totalRamMb} MB (${hw.freeRamMb} MB libres)<br>Disco libre: ${hw.freeDiskGb ?? 'N/D'} GB<br>Virtualización: ${esc(hw.virtualization.label)}<br>QEMU: ${hw.qemuInstalled ? esc(hw.qemuPath) : 'No detectado'}<br>VirtualBox: ${hw.effectiveVboxPath ? esc(hw.effectiveVboxPath) : 'No detectado'}<br>ADB: ${hw.effectiveAdbPath ? esc(hw.effectiveAdbPath) : 'No detectado'}</div></div>`;
-    return;
-  }
-
-  if (currentTab === 'logs') {
-    el.innerHTML = `<h1>Registro de errores y eventos</h1><div class="card">${state.logs.length === 0 ? 'Sin eventos.' : state.logs.slice().reverse().map((l) => `<div class="mono">[${esc(l.timestamp)}] ${esc(l.level.toUpperCase())}: ${esc(l.message)}</div>`).join('')}</div>`;
-    return;
-  }
-
-  if (currentTab === 'updates') {
-    el.innerHTML = `<h1>Actualizaciones</h1><div class="card"><label>Canal</label><select id="updChannel"><option value="stable">Stable</option><option value="beta">Beta</option><option value="development">Development</option></select><div style="margin-top:12px"><button class="btn" id="btnCheckUpd">Comprobar en GitHub Releases</button></div><p id="updOut" class="mono"></p></div>`;
-    document.getElementById('updChannel').value = state.settings.updateChannel;
-    document.getElementById('btnCheckUpd').onclick = async () => {
-      const ch = document.getElementById('updChannel').value;
-      await window.nexusDesktop.saveSettings({ updateChannel: ch });
-      try {
-        const res = await window.nexusDesktop.checkUpdates(ch);
-        document.getElementById('updOut').textContent = res.available ? `Nueva versión disponible: ${res.latestTag}` : `Actualizado (${res.currentVersion}) en canal ${ch}.`;
-      } catch (err) {
-        document.getElementById('updOut').textContent = `Error: ${err.message}`;
-      }
-    };
-    return;
-  }
-
-  if (currentTab === 'settings') {
-    el.innerHTML = `<h1>Configuración</h1><div class="card">
-      <label>Tema</label><select id="cfgTheme"><option value="dark">Oscuro</option><option value="light">Claro</option></select>
-      <label>Idioma</label><select id="cfgLang"><option value="es">Español</option><option value="en">English</option></select>
-      <label>Hipervisor predeterminado</label><select id="cfgHypervisor"><option value="qemu">QEMU (propio)</option><option value="virtualbox">Oracle VirtualBox</option></select>
-      <label>Acción por defecto sobre launcher stock</label><select id="cfgStockAction"><option value="disable">Desactivar (reversible)</option><option value="uninstall_user0">Desinstalar (usuario 0, root)</option><option value="keep">Conservar</option></select>
-      <label>Ruta personalizada de VBoxManage.exe (opcional)</label><input id="cfgVboxPath" value="${esc(state.settings.vboxManagePath || '')}" placeholder="Detección automática" />
-      <label>Ruta personalizada de adb.exe (opcional)</label><input id="cfgAdbPath" value="${esc(state.settings.adbPath || '')}" placeholder="Detección automática" />
-      <label>URL de NEXUS Search Backend</label><input id="cfgSearch" value="${esc(state.settings.searchBackendUrl)}" />
-      <div style="margin-top:16px"><button class="btn" id="saveCfg">Guardar cambios</button></div>
-    </div>`;
-    document.getElementById('cfgTheme').value = state.settings.theme;
-    document.getElementById('cfgLang').value = state.settings.language;
-    document.getElementById('cfgHypervisor').value = state.settings.defaultHypervisor || 'qemu';
-    document.getElementById('cfgStockAction').value = state.settings.stockLauncherAction || 'disable';
-    document.getElementById('saveCfg').onclick = async () => {
-      await window.nexusDesktop.saveSettings({
-        theme: document.getElementById('cfgTheme').value,
-        language: document.getElementById('cfgLang').value,
-        defaultHypervisor: document.getElementById('cfgHypervisor').value,
-        stockLauncherAction: document.getElementById('cfgStockAction').value,
-        vboxManagePath: document.getElementById('cfgVboxPath').value.trim(),
-        adbPath: document.getElementById('cfgAdbPath').value.trim(),
-        searchBackendUrl: document.getElementById('cfgSearch').value.trim()
+  };
+  if (byId('wizPickApk')) byId('wizPickApk').onclick = async () => {
+    const picked = await api.pickApk();
+    if (picked) { selectedApkPath = picked; render(); }
+  };
+  if (byId('wizOpenRelease')) byId('wizOpenRelease').onclick = () => api.openExternal(state.latestReleaseUrl);
+  if (byId('wizPrev4')) byId('wizPrev4').onclick = () => { wizard.step = 3; render(); };
+  if (byId('wizFinishBtn')) byId('wizFinishBtn').onclick = async () => {
+    const img = state.compatibleImages.find((i) => i.id === wizard.imageId) || state.compatibleImages[0];
+    try {
+      const vm = await api.createVm({
+        name: wizard.vmName,
+        hypervisor: 'virtualbox',
+        imageId: img?.id || null,
+        androidVersion: img?.androidVersion || '9',
+        architecture: img?.architecture || 'x86_64',
+        profile: wizard.profile,
+        ramMb: wizard.ramMb,
+        cpuCores: wizard.cpuCores,
+        diskGb: wizard.diskGb,
+        adbPort: wizard.adbPort,
+        resolution: wizard.resolution,
+        isoPath: wizard.isoPath,
+        autoProvisionOnInstall: wizard.autoProvisionOnInstall,
+        replaceStockMode: wizard.replaceStockMode
       });
+      await api.saveSettings({ setupCompleted: true, updateChannel: wizard.channel, stockLauncherAction: wizard.replaceStockMode });
+      selectedProvisionVmId = vm.id;
+      showToast(`VM "${vm.name}" creada en VirtualBox`, 'ok');
+      wizard.step = 1;
+      await loadState();
+      switchTab(wizard.autoProvisionOnInstall ? 'provision' : 'vms');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  // Hub VirtualBox
+  if (byId('vboxRefreshBtn')) byId('vboxRefreshBtn').onclick = () => loadState();
+  if (byId('vboxOpenGuiBtn')) byId('vboxOpenGuiBtn').onclick = async () => {
+    try { await api.vboxOpenGui(); showToast('Abriendo Oracle VirtualBox…', 'ok'); } catch (e) { showToast(e.message, 'error'); }
+  };
+  if (byId('vboxOpenWebBtn')) byId('vboxOpenWebBtn').onclick = () => api.openExternal(state.vboxDownloadsPage);
+  if (byId('vboxCheckLatestBtn')) byId('vboxCheckLatestBtn').onclick = async () => {
+    try {
+      showToast('Consultando Oracle VirtualBox…');
+      vboxRelease = await api.vboxFetchLatest();
+      showToast(`Versión oficial: VirtualBox ${vboxRelease.version}`, 'ok');
+      render();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+  if (byId('vboxDlExeBtn')) byId('vboxDlExeBtn').onclick = () => downloadVboxExe();
+  if (byId('vboxRunExeBtn')) byId('vboxRunExeBtn').onclick = async () => {
+    try {
+      await api.vboxLaunchInstaller(lastVboxExePath);
+      showToast('Instalador de Oracle VirtualBox iniciado', 'ok');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+  if (byId('vboxDlExtBtn')) byId('vboxDlExtBtn').onclick = async () => {
+    try {
+      showToast('Descargando VirtualBox Extension Pack…');
+      const res = await api.vboxDownload({ component: 'extPack' });
+      lastExtPackPath = res.filePath;
+      delete progressMap['virtualbox-extPack'];
+      showToast(`Extension Pack v${res.version} verificado (SHA-256)`, 'ok');
+      await loadState();
+    } catch (err) {
+      delete progressMap['virtualbox-extPack'];
+      showToast(err.message, 'error');
+      render();
+    }
+  };
+  if (byId('vboxInstallExtBtn')) byId('vboxInstallExtBtn').onclick = async () => {
+    const confirmed = byId('extPackAccept')?.checked;
+    try {
+      await api.vboxInstallExtPack({ extPackPath: lastExtPackPath, confirmed });
+      showToast('Extension Pack instalado en VirtualBox', 'ok');
+      await loadState();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  // Máquinas virtuales + Snapshots
+  if (byId('vmsNewBtn')) byId('vmsNewBtn').onclick = () => switchTab('installer');
+  if (byId('vmsEmptyWizard')) byId('vmsEmptyWizard').onclick = () => switchTab('installer');
+  document.querySelectorAll('[data-start]').forEach((b) => b.onclick = async () => {
+    try { await api.startVm(b.dataset.start); showToast('VM iniciada', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
+  });
+  document.querySelectorAll('[data-iso]').forEach((b) => b.onclick = async () => {
+    try { await api.startVm(b.dataset.iso, { bootFromIso: true }); showToast('Arrancando desde ISO…', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
+  });
+  document.querySelectorAll('[data-pause]').forEach((b) => b.onclick = async () => {
+    try { await api.pauseVm(b.dataset.pause); showToast('VM pausada', 'ok'); } catch (e) { showToast(e.message, 'error'); }
+  });
+  document.querySelectorAll('[data-resume]').forEach((b) => b.onclick = async () => {
+    try { await api.resumeVm(b.dataset.resume); showToast('VM reanudada', 'ok'); } catch (e) { showToast(e.message, 'error'); }
+  });
+  document.querySelectorAll('[data-stop]').forEach((b) => b.onclick = async () => {
+    try { await api.stopVm(b.dataset.stop); showToast('Señal ACPI enviada', 'ok'); loadState(); } catch (e) { showToast(e.message, 'error'); }
+  });
+  document.querySelectorAll('[data-force]').forEach((b) => b.onclick = async () => {
+    if (confirm('¿Forzar el apagado inmediato de esta VM?')) {
+      try { await api.stopVm(b.dataset.force, { force: true }); loadState(); } catch (e) { showToast(e.message, 'error'); }
+    }
+  });
+  document.querySelectorAll('[data-prov]').forEach((b) => b.onclick = () => {
+    selectedProvisionVmId = b.dataset.prov;
+    switchTab('provision');
+  });
+  document.querySelectorAll('[data-folder]').forEach((b) => b.onclick = () => {
+    api.openFolder(`vms/${b.dataset.folder}`).catch((e) => showToast(e.message, 'error'));
+  });
+  document.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
+    if (confirm(`¿Eliminar definitivamente la máquina virtual "${b.dataset.name}" y su disco VDI?`)) {
+      await api.deleteVm(b.dataset.del, { confirmed: true, removeFiles: true });
+      showToast('VM eliminada', 'ok');
       loadState();
-    };
+    }
+  });
+  document.querySelectorAll('[data-snaps]').forEach((b) => b.onclick = async () => {
+    activeSnapVmId = b.dataset.snaps;
+    try { snapshots = await api.vboxListSnapshots(activeSnapVmId); } catch { snapshots = []; }
+    render();
+  });
+  if (byId('closeSnapsBtn')) byId('closeSnapsBtn').onclick = () => { activeSnapVmId = null; render(); };
+  if (byId('takeSnapBtn')) byId('takeSnapBtn').onclick = async () => {
+    const name = byId('snapNameInput')?.value.trim();
+    if (!name) return showToast('Escribe un nombre para el snapshot.', 'error');
+    try {
+      await api.vboxTakeSnapshot({ vmId: activeSnapVmId, name });
+      snapshots = await api.vboxListSnapshots(activeSnapVmId);
+      showToast(`Snapshot "${name}" creado`, 'ok');
+      render();
+    } catch (e) { showToast(e.message, 'error'); }
+  };
+  document.querySelectorAll('[data-snap-restore]').forEach((b) => b.onclick = async () => {
+    if (confirm(`¿Restaurar la VM al snapshot "${b.dataset.snapRestore}"?`)) {
+      try {
+        await api.vboxRestoreSnapshot({ vmId: b.dataset.vm, name: b.dataset.snapRestore });
+        showToast('Snapshot restaurado', 'ok');
+      } catch (e) { showToast(e.message, 'error'); }
+    }
+  });
+  document.querySelectorAll('[data-snap-del]').forEach((b) => b.onclick = async () => {
+    if (confirm(`¿Eliminar el snapshot "${b.dataset.snapDel}"?`)) {
+      try {
+        await api.vboxDeleteSnapshot({ vmId: b.dataset.vm, name: b.dataset.snapDel });
+        snapshots = await api.vboxListSnapshots(b.dataset.vm);
+        render();
+      } catch (e) { showToast(e.message, 'error'); }
+    }
+  });
+
+  // Aprovisionamiento NEXUS (Root)
+  if (byId('provVm')) byId('provVm').onchange = (e) => { selectedProvisionVmId = e.target.value; render(); };
+  if (byId('btnListAdb')) byId('btnListAdb').onclick = async () => {
+    try {
+      const list = await api.listAdbDevices();
+      adbOutput = list.length ? list.map((d) => `${d.serial} (${d.state})`).join(' · ') : 'No hay dispositivos ADB conectados todavía.';
+    } catch (err) { adbOutput = `Error: ${err.message}`; }
+    render();
+  };
+  document.querySelectorAll('[data-adb-act]').forEach((b) => b.onclick = async () => {
+    const serial = byId('provSerial')?.value.trim();
+    try {
+      const res = await api.adbQuickAction({ serial, action: b.dataset.adbAct });
+      adbOutput = `${res.action}: ${res.output}`;
+      showToast(`Acción ADB ejecutada (${res.action})`, 'ok');
+    } catch (err) {
+      adbOutput = `Error: ${err.message}`;
+      showToast(err.message, 'error');
+    }
+    render();
+  });
+  if (byId('btnPickApk')) byId('btnPickApk').onclick = async () => {
+    const picked = await api.pickApk();
+    if (picked) { selectedApkPath = picked; render(); }
+  };
+  if (byId('btnInstallAnyApk')) byId('btnInstallAnyApk').onclick = async () => {
+    const picked = await api.pickApk();
+    if (!picked) return;
+    const serial = byId('provSerial')?.value.trim();
+    try {
+      const res = await api.adbInstallApk({ serial, apkPath: picked });
+      adbOutput = `APK instalado: ${res.apkName} (${res.output})`;
+      showToast(`APK instalado: ${res.apkName}`, 'ok');
+    } catch (err) {
+      adbOutput = `Error: ${err.message}`;
+      showToast(err.message, 'error');
+    }
+    render();
+  };
+  if (byId('btnDlApk')) byId('btnDlApk').onclick = async () => {
+    const channel = byId('provChannel').value;
+    try {
+      showToast('Descargando APK desde GitHub Releases…');
+      const res = await api.downloadNexusApk({ channel });
+      selectedApkPath = res.apkPath;
+      delete progressMap['nexus-launcher-apk'];
+      showToast(`APK listo: ${res.apkName}`, 'ok');
+      render();
+    } catch (err) {
+      delete progressMap['nexus-launcher-apk'];
+      adbOutput = `Error al descargar APK: ${err.message}`;
+      showToast(err.message, 'error');
+      render();
+    }
+  };
+  if (byId('btnRunProvision')) byId('btnRunProvision').onclick = async () => {
+    const replaceStockMode = byId('provReplaceMode').value;
+    const confirmed = byId('provConfirm').checked;
+    if (replaceStockMode !== 'keep' && !confirmed) {
+      return showToast('Marca la casilla de confirmación antes de cambiar el launcher por defecto.', 'error');
+    }
+    provisionSteps = [];
+    render();
+    try {
+      await api.provisionNexus({
+        vmId: selectedProvisionVmId || null,
+        serial: byId('provSerial').value.trim(),
+        apkPath: selectedApkPath,
+        downloadLatestApk: !selectedApkPath,
+        channel: byId('provChannel').value,
+        useRoot: byId('provUseRoot').checked,
+        replaceStockMode,
+        confirmed
+      });
+      showToast('NEXUS Launcher instalado como inicio', 'ok');
+      await loadState();
+    } catch (err) {
+      provisionSteps.push({ step: 'error', status: 'error', detail: err.message });
+      showToast(err.message, 'error');
+      render();
+    }
+  };
+  if (byId('btnRestoreStock')) byId('btnRestoreStock').onclick = async () => {
+    const activeVm = state.vms.find((v) => v.id === selectedProvisionVmId);
+    if (!activeVm?.stockLauncherPackage) return;
+    try {
+      await api.restoreStockLauncher({
+        vmId: activeVm.id,
+        serial: byId('provSerial').value.trim(),
+        stockPackage: activeVm.stockLauncherPackage,
+        mode: activeVm.replaceStockMode || 'disable'
+      });
+      showToast(`Launcher restaurado: ${activeVm.stockLauncherPackage}`, 'ok');
+    } catch (err) { showToast(err.message, 'error'); }
+  };
+
+  // Descargas, almacenamiento, sistema, logs
+  if (byId('dlOpenFolderBtn')) byId('dlOpenFolderBtn').onclick = () => api.openFolder('');
+  if (byId('stOpenFolderBtn')) byId('stOpenFolderBtn').onclick = () => api.openFolder('');
+  if (byId('sysExportBtn')) byId('sysExportBtn').onclick = async () => {
+    const res = await api.exportDiagnostics();
+    if (res.saved) showToast('Diagnóstico JSON exportado', 'ok');
+  };
+  document.querySelectorAll('[data-logf]').forEach((b) => b.onclick = () => { logFilter = b.dataset.logf; render(); });
+  if (byId('clearLogsBtn')) byId('clearLogsBtn').onclick = async () => {
+    await api.clearLogs();
+    showToast('Registro limpiado', 'ok');
+    loadState();
+  };
+
+  // Actualizaciones
+  if (byId('updOpenLatestBtn')) byId('updOpenLatestBtn').onclick = () => api.openExternal(state.latestReleaseUrl);
+  if (byId('btnCheckUpd')) byId('btnCheckUpd').onclick = async () => {
+    const ch = byId('updChannel').value;
+    await api.saveSettings({ updateChannel: ch });
+    try {
+      const res = await api.checkUpdates(ch);
+      updateStatusText = res.available
+        ? `Nueva versión disponible: ${res.latestTag} (${res.htmlUrl})`
+        : `Actualizado (v${res.currentVersion}) en canal ${ch}.`;
+      showToast(res.available ? `Disponible ${res.latestTag}` : 'Estás al día', 'ok');
+    } catch (err) {
+      updateStatusText = `Error: ${err.message}`;
+      showToast(err.message, 'error');
+    }
+    render();
+  };
+
+  // Configuración
+  if (byId('saveCfg')) byId('saveCfg').onclick = async () => {
+    await api.saveSettings({
+      theme: byId('cfgTheme').value,
+      language: byId('cfgLang').value,
+      stockLauncherAction: byId('cfgStockAction').value,
+      vboxManagePath: byId('cfgVboxPath').value.trim(),
+      adbPath: byId('cfgAdbPath').value.trim(),
+      searchBackendUrl: byId('cfgSearch').value.trim()
+    });
+    showToast('Configuración guardada', 'ok');
+    loadState();
+  };
+  if (byId('reopenWizardBtn')) byId('reopenWizardBtn').onclick = () => switchTab('installer');
+
+  // Créditos
+  if (byId('credOpenRelease')) byId('credOpenRelease').onclick = () => api.openExternal(state.latestReleaseUrl);
+  if (byId('credOpenVbox')) byId('credOpenVbox').onclick = () => api.openExternal(state.vboxDownloadsPage);
+  document.querySelectorAll('[data-ext]').forEach((b) => b.onclick = () => api.openExternal(b.dataset.ext));
+}
+
+async function downloadVboxExe() {
+  try {
+    showToast('Descargando Oracle VirtualBox desde download.virtualbox.org…');
+    const res = await api.vboxDownload({ component: 'windowsExe' });
+    lastVboxExePath = res.filePath;
+    delete progressMap['virtualbox-windowsExe'];
+    showToast(`VirtualBox ${res.version} verificado (SHA-256).`, 'ok');
+    if (confirm(`VirtualBox ${res.version} se descargó y verificó correctamente. ¿Quieres abrir el instalador oficial ahora?`)) {
+      await api.vboxLaunchInstaller(res.filePath);
+    }
+    await loadState();
+  } catch (err) {
+    delete progressMap['virtualbox-windowsExe'];
+    showToast(err.message, 'error');
+    render();
   }
 }
 
-document.querySelectorAll('nav button').forEach((btn) => {
+// Eventos globales (barra de título y sidebar)
+document.querySelectorAll('#sidebarNav button').forEach((btn) => {
   btn.onclick = () => switchTab(btn.dataset.tab);
 });
+document.getElementById('tbVboxPill').onclick = () => switchTab('virtualbox');
+document.getElementById('tbRefreshBtn').onclick = () => loadState().then(() => showToast('Estado actualizado', 'ok'));
+document.getElementById('tbThemeBtn').onclick = async () => {
+  if (!state) return;
+  const next = state.settings.theme === 'light' ? 'dark' : 'light';
+  await api.saveSettings({ theme: next });
+  loadState();
+};
+document.getElementById('winMinBtn').onclick = () => api.winMinimize();
+document.getElementById('winMaxBtn').onclick = () => api.winMaximizeToggle();
+document.getElementById('winCloseBtn').onclick = () => api.winClose();
 
-window.nexusDesktop.onProvisionStep((entry) => {
-  provisionSteps.push(entry);
-  const box = document.getElementById('provStepsBox');
-  if (box) box.innerHTML = renderStepList();
+api.onMaximizedChanged((isMax) => {
+  const icon = document.getElementById('winMaxIcon');
+  if (!icon) return;
+  icon.innerHTML = isMax
+    ? '<path d="M3 4.5h5.5V10H3z" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.5 4.5V2.5h5V8H8.5" fill="none" stroke="currentColor" stroke-width="1.2"/>'
+    : '<rect x="2" y="2" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.3"/>';
 });
 
-window.nexusDesktop.onDownloadProgress((prog) => {
-  if (prog.id === 'nexus-launcher-apk') {
-    downloadProgress = prog;
-    if (currentTab === 'provision') render();
+api.onProvisionStep((entry) => {
+  provisionSteps.push(entry);
+  const box = document.getElementById('provStepsBox');
+  if (box) box.innerHTML = V.renderStepList(provisionSteps);
+});
+
+api.onDownloadProgress((prog) => {
+  progressMap[prog.id] = prog;
+  if (['virtualbox', 'installer', 'provision'].includes(currentTab)) {
+    render();
   }
 });
 
-loadState();
+loadState({ initial: true });

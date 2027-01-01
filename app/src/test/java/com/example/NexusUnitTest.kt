@@ -5,6 +5,8 @@ import com.example.nexus.core.model.AppScreen
 import com.example.nexus.core.model.LauncherSettings
 import com.example.nexus.core.model.ThemeMode
 import com.example.nexus.core.model.UpdateChannel
+import com.example.nexus.store.NexusStoreCatalog
+import com.example.nexus.store.StoreCategory
 import com.example.nexus.updater.GitHubReleaseDto
 import com.example.nexus.updater.SemVerComparator
 import org.junit.Assert.assertEquals
@@ -120,5 +122,19 @@ class NexusUnitTest {
         val reply = NexusAiClient.buildLocalReply("¿Qué proveedor de IA usa?", LauncherSettings())
         assertTrue(reply.badge.contains("local", ignoreCase = true))
         assertTrue(reply.text.contains("No existe un modelo propio"))
+    }
+
+    @Test
+    fun `nexus store catalog enforces https urls and filters accurately`() {
+        assertTrue(NexusStoreCatalog.curatedApps.isNotEmpty())
+        assertTrue(NexusStoreCatalog.curatedApps.all { NexusStoreCatalog.isTrustedStoreUrl(it.officialUrl) })
+        assertFalse(NexusStoreCatalog.isTrustedStoreUrl("http://example.com/app.apk"))
+        assertFalse(NexusStoreCatalog.isTrustedStoreUrl("javascript:alert(1)"))
+
+        val browsers = NexusStoreCatalog.filterApps(NexusStoreCatalog.curatedApps, StoreCategory.BROWSERS, "")
+        assertTrue(browsers.any { it.packageName == "org.mozilla.firefox" })
+        val vlc = NexusStoreCatalog.filterApps(NexusStoreCatalog.curatedApps, StoreCategory.ALL, "vlc")
+        assertEquals(1, vlc.size)
+        assertEquals(AppScreen.NEXUS_STORE, NexusAiClient.parseLocalAction("abrir tienda")?.targetScreen)
     }
 }

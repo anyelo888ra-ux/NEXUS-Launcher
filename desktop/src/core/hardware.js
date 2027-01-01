@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 
 /**
- * Detecta hardware real del host sin modificar ninguna configuración del sistema.
+ * Detecta hardware real del host y el estado de Oracle VirtualBox + ADB sin modificar el sistema.
  */
 function detectHardware(options = {}) {
   const platform = options.platform || process.platform;
@@ -25,29 +25,37 @@ function detectHardware(options = {}) {
   }
 
   const virtualization = detectVirtualization(platform);
-  const recommendations = buildRecommendations({ totalRamMb, cpuCores, freeDiskGb, arch, virtualization });
-
-  const qemuBin = platform === 'win32' ? 'qemu-system-x86_64.exe' : 'qemu-system-x86_64';
-  const qemuImgBin = platform === 'win32' ? 'qemu-img.exe' : 'qemu-img';
-  const qemuPath = resolveBinary(qemuBin);
-  const qemuImgPath = resolveBinary(qemuImgBin);
   const vboxManagePath = resolveBinary(
     platform === 'win32' ? 'VBoxManage.exe' : 'VBoxManage',
-    platform === 'win32' ? ['C:\\Program Files\\Oracle\\VirtualBox\\VBoxManage.exe'] : []
+    platform === 'win32'
+      ? [
+          'C:\\Program Files\\Oracle\\VirtualBox\\VBoxManage.exe',
+          process.env.VBOX_MSI_INSTALL_PATH ? `${process.env.VBOX_MSI_INSTALL_PATH}VBoxManage.exe` : null,
+          process.env.VBOX_INSTALL_PATH ? `${process.env.VBOX_INSTALL_PATH}VBoxManage.exe` : null
+        ].filter(Boolean)
+      : ['/usr/bin/VBoxManage', '/usr/local/bin/VBoxManage']
   );
+
+  const vboxInfo = vboxManagePath ? inspectVirtualBox(vboxManagePath) : { version: null, extPacks: [] };
   const adbPath = resolveBinary(
     platform === 'win32' ? 'adb.exe' : 'adb',
     platform === 'win32'
       ? [
           process.env.LOCALAPPDATA ? `${process.env.LOCALAPPDATA}\\Android\\Sdk\\platform-tools\\adb.exe` : null,
-          'C:\\Android\\platform-tools\\adb.exe'
+          'C:\\Android\\platform-tools\\adb.exe',
+          'C:\\platform-tools\\adb.exe'
         ].filter(Boolean)
-      : []
+      : ['/usr/bin/adb', '/usr/local/bin/adb']
   );
 
-  const availableHypervisors = [];
-  if (qemuPath) availableHypervisors.push('qemu');
-  if (vboxManagePath) availableHypervisors.push('virtualbox');
+  const recommendations = buildRecommendations({
+    totalRamMb,
+    cpuCores,
+    freeDiskGb,
+    arch,
+    virtualization,
+    virtualboxInstalled: Boolean(vboxManagePath)
+  });
 
   return {
     platform,
@@ -60,16 +68,64 @@ function detectHardware(options = {}) {
     freeRamMb,
     freeDiskGb,
     virtualization,
-    qemuInstalled: Boolean(qemuPath),
-    qemuPath,
-    qemuImgInstalled: Boolean(qemuImgPath),
     virtualboxInstalled: Boolean(vboxManagePath),
     vboxManagePath,
+    vboxVersion: vboxInfo.version,
+    vboxExtPacks: vboxInfo.extPacks,
     adbInstalled: Boolean(adbPath),
     adbPath,
-    availableHypervisors,
+    availableHypervisors: vboxManagePath ? ['virtualbox'] : [],
     recommendations
   };
+}
+
+function inspectVirtualBox(vboxManagePath) {
+  let version = null;
+  let extPacks = [];
+  try {
+    version = execFileSync(vboxManagePath, ['--version'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 3000
+    }).trim() || null;
+  } catch {
+    version = null;
+  }
+  try {
+    const out = execFileSync(vboxManagePath, ['list', 'extpacks'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 4000
+    });
+    extPacks = parseExtPacks(out);
+  } catch {
+    extPacks = [];
+  }
+  return { version, extPacks };
+}
+
+function parseExtPacks(output) {
+  const packs = [];
+  let current = null;
+  for (const line of String(output || '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      if (current?.name) packs.push(current);
+      current = null;
+      continue;
+    }
+    const packMatch = trimmed.match(/^Pack no\.\s*\d+:\s*(.+)$/i);
+    if (packMatch) {
+      if (current?.name) packs.push(current);
+      current = { name: packMatch[1].trim(), version: null, usable: false };
+      continue;
+    }
+    if (!current) continue;
+    if (/^Version:/i.test(trimmed)) current.version = trimmed.replace(/^Version:\s*/i, '').trim();
+    if (/^Usable:/i.test(trimmed)) current.usable = /true/i.test(trimmed);
+  }
+  if (current?.name) packs.push(current);
+  return packs;
 }
 
 function resolveBinary(name, fallbackPaths = []) {
@@ -101,8 +157,8 @@ function detectVirtualization(platform) {
     }
     return {
       supported: cpuFlag || kvmExists,
-      accelerator: kvmExists ? 'kvm' : 'tcg',
-      label: kvmExists ? 'KVM disponible' : (cpuFlag ? 'VT-x/AMD-V detectado (sin /dev/kvm)' : 'Solo emulación por software (TCG)')
+      accelerator: kvmExists ? 'vt-x' : cpuFlag ? 'vt-x' : 'none',
+      label: kvmExists ? 'Virtualización por hardware lista para VirtualBox' : (cpuFlag ? 'VT-x/AMD-V detectado en CPU' : 'Virtualización por hardware no detectada')
     };
   }
   if (platform === 'win32') {
@@ -113,28 +169,25 @@ function detectVirtualization(platform) {
         { encoding: 'utf8', timeout: 4000 }
       ).trim();
       const fwEnabled = /true/i.test(out);
-      const whpx = fs.existsSync('C:\\Windows\\System32\\WinHvPlatform.dll');
       return {
         supported: fwEnabled,
-        accelerator: (fwEnabled && whpx) ? 'whpx' : 'tcg',
-        label: fwEnabled && whpx
-          ? 'Windows Hypervisor Platform (WHPX) listo'
-          : fwEnabled
-            ? 'Virtualización BIOS activa (habilitar WHPX opcionalmente)'
-            : 'Virtualización desactivada en BIOS/UEFI'
+        accelerator: fwEnabled ? 'vt-x' : 'none',
+        label: fwEnabled
+          ? 'VT-x / AMD-V habilitado en BIOS/UEFI (listo para VirtualBox)'
+          : 'Virtualización desactivada en BIOS/UEFI'
       };
     } catch {
       return {
         supported: false,
-        accelerator: 'tcg',
-        label: 'No se pudo consultar el estado de virtualización (usa TCG como respaldo)'
+        accelerator: 'unknown',
+        label: 'No se pudo verificar VT-x / AMD-V en BIOS/UEFI'
       };
     }
   }
-  return { supported: false, accelerator: 'tcg', label: 'Aceleración no verificada en esta plataforma' };
+  return { supported: false, accelerator: 'unknown', label: 'Aceleración no verificada en esta plataforma' };
 }
 
-function buildRecommendations({ totalRamMb, cpuCores, freeDiskGb, arch, virtualization }) {
+function buildRecommendations({ totalRamMb, cpuCores, freeDiskGb, arch, virtualization, virtualboxInstalled = true }) {
   const recRamMb = totalRamMb >= 16000 ? 4096 : totalRamMb >= 8000 ? 3072 : 2048;
   const recCores = Math.max(1, Math.min(4, Math.floor(cpuCores / 2) || 1));
   const preferredProfile = totalRamMb >= 12000 && cpuCores >= 6
@@ -144,9 +197,12 @@ function buildRecommendations({ totalRamMb, cpuCores, freeDiskGb, arch, virtuali
       : 'low_power';
 
   const notes = [];
+  if (!virtualboxInstalled) {
+    notes.push('Oracle VirtualBox no está instalado. Usa la pestaña VirtualBox o el Asistente para descargarlo e instalarlo desde virtualbox.org/wiki/Downloads.');
+  }
   if (arch !== 'x64') notes.push('Equipo de 32 bits o no x86_64: priorizar imágenes x86 (Android 9).');
-  if (!virtualization.supported) notes.push('Activa VT-x / AMD-V en BIOS/UEFI y Windows Hypervisor Platform para mejor rendimiento.');
-  if (freeDiskGb !== null && freeDiskGb < 20) notes.push('Espacio libre reducido (<20 GB). Usa discos dinámicos qcow2 de 12–16 GB.');
+  if (!virtualization.supported) notes.push('Activa VT-x / AMD-V en BIOS/UEFI para ejecutar Android fluido en VirtualBox.');
+  if (freeDiskGb !== null && freeDiskGb < 20) notes.push('Espacio libre reducido (<20 GB). Usa discos dinámicos VDI de 12–16 GB.');
 
   return {
     recommendedRamMb: recRamMb,
@@ -157,4 +213,4 @@ function buildRecommendations({ totalRamMb, cpuCores, freeDiskGb, arch, virtuali
   };
 }
 
-module.exports = { detectHardware, buildRecommendations };
+module.exports = { detectHardware, buildRecommendations, parseExtPacks, inspectVirtualBox };

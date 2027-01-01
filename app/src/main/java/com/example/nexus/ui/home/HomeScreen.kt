@@ -2,6 +2,9 @@ package com.example.nexus.ui.home
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dock
 import androidx.compose.material.icons.rounded.Edit
@@ -47,10 +51,12 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -264,13 +270,17 @@ fun HomeScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color.Black.copy(alpha = 0.26f),
+                    color = Color.Black.copy(alpha = 0.28f),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                    modifier = Modifier.clickable { onNavigate(AppScreen.DESKTOP_MODE_INFO) }
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable { onNavigate(AppScreen.DESKTOP_MODE_INFO) }
+                        .testTag("home_status_pill")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -280,7 +290,7 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isTablet) "NEXUS · Tablet" else "NEXUS",
+                            text = if (isTablet) "NEXUS Tablet · ${installedApps.size} apps" else "NEXUS · ${installedApps.size} apps",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White
                         )
@@ -320,6 +330,16 @@ fun HomeScreen(
                         }
                     }
 
+                    IconButton(
+                        onClick = { onNavigate(AppScreen.NEXUS_STORE) },
+                        modifier = Modifier.testTag("home_store_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Storefront,
+                            contentDescription = "Abrir NEXUS Store",
+                            tint = wallpaperTextColor
+                        )
+                    }
                     IconButton(
                         onClick = onOpenWidgetPicker,
                         modifier = Modifier.testTag("home_widgets_button")
@@ -423,7 +443,8 @@ fun HomeScreen(
                                     onOpenApps = { onNavigate(AppScreen.APPS_MANAGER) },
                                     onOpenSettings = { onNavigate(AppScreen.SETTINGS) },
                                     onOpenWallpapers = { onNavigate(AppScreen.WALLPAPER_MANAGER) },
-                                    onOpenUpdater = { onNavigate(AppScreen.UPDATE_CENTER) }
+                                    onOpenUpdater = { onNavigate(AppScreen.UPDATE_CENTER) },
+                                    onOpenStore = { onNavigate(AppScreen.NEXUS_STORE) }
                                 )
                             } else if (widget.appWidgetId >= 0) {
                                 Surface(
@@ -520,6 +541,8 @@ fun HomeScreen(
                                                     DesktopItemType.SHORTCUT_UPDATER -> onNavigate(AppScreen.UPDATE_CENTER)
                                                     DesktopItemType.SHORTCUT_DESKTOP_MODE -> onNavigate(AppScreen.DESKTOP_MODE_INFO)
                                                     DesktopItemType.SHORTCUT_ECOSYSTEM -> onNavigate(AppScreen.ECOSYSTEM)
+                                                    DesktopItemType.SHORTCUT_NEXUS_STORE -> onNavigate(AppScreen.NEXUS_STORE)
+                                                    DesktopItemType.SHORTCUT_AI -> onNavigate(AppScreen.AI_ASSISTANT)
                                                 }
                                             },
                                             onLongClick = { contextItem = item }
@@ -548,15 +571,20 @@ fun HomeScreen(
                 if (pageCount > 1) {
                     repeat(pageCount) { idx ->
                         val active = pagerState.currentPage == idx
+                        val dotWidth by animateDpAsState(
+                            targetValue = if (active) 22.dp else 6.dp,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "pager_dot_width"
+                        )
                         Box(
                             modifier = Modifier
                                 .padding(horizontal = 4.dp)
                                 .height(6.dp)
-                                .width(if (active) 20.dp else 6.dp)
+                                .width(dotWidth)
                                 .clip(CircleShape)
                                 .background(
                                     if (active) MaterialTheme.colorScheme.primary
-                                    else Color.White.copy(alpha = 0.4f)
+                                    else Color.White.copy(alpha = 0.42f)
                                 )
                         )
                     }
@@ -624,6 +652,8 @@ fun HomeScreen(
                                             DesktopItemType.SHORTCUT_UPDATER -> onNavigate(AppScreen.UPDATE_CENTER)
                                             DesktopItemType.SHORTCUT_DESKTOP_MODE -> onNavigate(AppScreen.DESKTOP_MODE_INFO)
                                             DesktopItemType.SHORTCUT_ECOSYSTEM -> onNavigate(AppScreen.ECOSYSTEM)
+                                            DesktopItemType.SHORTCUT_NEXUS_STORE -> onNavigate(AppScreen.NEXUS_STORE)
+                                            DesktopItemType.SHORTCUT_AI -> onNavigate(AppScreen.AI_ASSISTANT)
                                         }
                                     },
                                     onLongClick = { contextItem = item }
@@ -823,8 +853,14 @@ fun HomeScreen(
                     DialogAction(Icons.Rounded.Apps, "Abrir cajón de apps") {
                         showDesktopQuickMenu = false; onOpenDrawer(false)
                     }
+                    DialogAction(Icons.Rounded.Storefront, "NEXUS Store (Catálogo y APK)") {
+                        showDesktopQuickMenu = false; onNavigate(AppScreen.NEXUS_STORE)
+                    }
                     DialogAction(Icons.Rounded.Hub, "NEXUS Ecosystem (Search & Browser)") {
                         showDesktopQuickMenu = false; onNavigate(AppScreen.ECOSYSTEM)
+                    }
+                    DialogAction(Icons.Rounded.AutoAwesome, "NEXUS AI (opcional)") {
+                        showDesktopQuickMenu = false; onNavigate(AppScreen.AI_ASSISTANT)
                     }
                     DialogAction(Icons.Rounded.Settings, "NEXUS Settings") {
                         showDesktopQuickMenu = false; onNavigate(AppScreen.SETTINGS)
@@ -911,6 +947,7 @@ private fun SearchPill(
         color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = surfaceAlpha.coerceIn(0.45f, 0.92f)),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
         modifier = modifier
+            .height(48.dp)
             .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick)
             .testTag("home_search_pill")

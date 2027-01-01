@@ -70,17 +70,17 @@ class LauncherRepository(
             )
         }
 
-        // Seed core NEXUS OS shortcuts on Page 0
+        // Seed all integrated NEXUS apps directly on Page 0 desktop (individual icons)
         val seedItems = mutableListOf(
             DesktopItemEntity(
                 page = 0, position = 0,
-                type = DesktopItemType.SHORTCUT_APPS.name,
-                label = "NEXUS Apps"
+                type = DesktopItemType.SHORTCUT_NEXUS_STORE.name,
+                label = "NEXUS Store"
             ),
             DesktopItemEntity(
                 page = 0, position = 1,
-                type = DesktopItemType.SHORTCUT_SETTINGS.name,
-                label = "Settings"
+                type = DesktopItemType.SHORTCUT_ECOSYSTEM.name,
+                label = "Ecosistema"
             ),
             DesktopItemEntity(
                 page = 0, position = 2,
@@ -91,6 +91,26 @@ class LauncherRepository(
                 page = 0, position = 3,
                 type = DesktopItemType.SHORTCUT_UPDATER.name,
                 label = "Updater"
+            ),
+            DesktopItemEntity(
+                page = 0, position = 4,
+                type = DesktopItemType.SHORTCUT_SETTINGS.name,
+                label = "Ajustes"
+            ),
+            DesktopItemEntity(
+                page = 0, position = 5,
+                type = DesktopItemType.SHORTCUT_APPS.name,
+                label = "APK & Apps"
+            ),
+            DesktopItemEntity(
+                page = 0, position = 6,
+                type = DesktopItemType.SHORTCUT_AI.name,
+                label = "NEXUS AI"
+            ),
+            DesktopItemEntity(
+                page = 0, position = 7,
+                type = DesktopItemType.SHORTCUT_DESKTOP_MODE.name,
+                label = "Modo PC"
             )
         )
 
@@ -104,14 +124,14 @@ class LauncherRepository(
                 FolderEntity(
                     name = "Sistema",
                     page = 0,
-                    position = 4,
+                    position = 8,
                     packagesCsv = utilityCandidates.joinToString(",") { it.packageName }
                 )
             )
             seedItems.add(
                 DesktopItemEntity(
                     page = 0,
-                    position = 4,
+                    position = 8,
                     type = DesktopItemType.FOLDER.name,
                     folderId = folderId,
                     label = "Sistema"
@@ -123,11 +143,11 @@ class LauncherRepository(
         val remainingApps = installedApps
             .filter { app -> utilityCandidates.none { it.packageName == app.packageName } }
 
-        remainingApps.take(7).forEachIndexed { idx, app ->
+        remainingApps.take(3).forEachIndexed { idx, app ->
             seedItems.add(
                 DesktopItemEntity(
                     page = 0,
-                    position = 5 + idx,
+                    position = 9 + idx,
                     type = DesktopItemType.APP.name,
                     packageName = app.packageName,
                     activityName = app.activityName,
@@ -136,7 +156,7 @@ class LauncherRepository(
             )
         }
 
-        remainingApps.drop(7).take(8).forEachIndexed { idx, app ->
+        remainingApps.drop(3).take(12).forEachIndexed { idx, app ->
             seedItems.add(
                 DesktopItemEntity(
                     page = 1,
@@ -148,16 +168,6 @@ class LauncherRepository(
                 )
             )
         }
-
-        // Add Desktop Mode preview shortcut on Page 1
-        seedItems.add(
-            DesktopItemEntity(
-                page = 1,
-                position = 8,
-                type = DesktopItemType.SHORTCUT_DESKTOP_MODE.name,
-                label = "Modo PC"
-            )
-        )
 
         // Seed Dock with up to 4 real apps + NEXUS Settings fallback
         val dockApps = installedApps.take(4)
@@ -187,7 +197,47 @@ class LauncherRepository(
         }
 
         dao.insertDesktopItems(seedItems)
-        settingsStore.update { it.copy(initialSeedDone = true) }
+        settingsStore.update {
+            it.copy(
+                initialSeedDone = true,
+                builtInShortcutsSyncedV2 = true
+            )
+        }
+    }
+
+    /**
+     * Ensures built-in NEXUS apps appear directly as individual desktop icons
+     * for users upgrading from older seeded databases, without wiping their apps/folders.
+     * Runs once per upgrade so users can freely remove any icon afterwards.
+     */
+    suspend fun syncBuiltInShortcutsV2() {
+        val existing = dao.getAllDesktopItems()
+        val existingTypes = existing.map { it.type }.toSet()
+        val required = listOf(
+            DesktopItemType.SHORTCUT_NEXUS_STORE to "NEXUS Store",
+            DesktopItemType.SHORTCUT_ECOSYSTEM to "Ecosistema",
+            DesktopItemType.SHORTCUT_WALLPAPERS to "Wallpapers",
+            DesktopItemType.SHORTCUT_UPDATER to "Updater",
+            DesktopItemType.SHORTCUT_SETTINGS to "Ajustes",
+            DesktopItemType.SHORTCUT_APPS to "APK & Apps",
+            DesktopItemType.SHORTCUT_AI to "NEXUS AI",
+            DesktopItemType.SHORTCUT_DESKTOP_MODE to "Modo PC"
+        )
+        var nextPos = (existing.filter { !it.isInDock && it.page == 0 }.maxOfOrNull { it.position } ?: -1) + 1
+        val toInsert = required
+            .filter { (type, _) -> type.name !in existingTypes }
+            .map { (type, label) ->
+                DesktopItemEntity(
+                    page = 0,
+                    position = nextPos++,
+                    type = type.name,
+                    label = label
+                )
+            }
+        if (toInsert.isNotEmpty()) {
+            dao.insertDesktopItems(toInsert)
+        }
+        settingsStore.update { it.copy(builtInShortcutsSyncedV2 = true) }
     }
 
     suspend fun addAppToHome(app: InstalledApp, page: Int, isInDock: Boolean = false): Boolean {

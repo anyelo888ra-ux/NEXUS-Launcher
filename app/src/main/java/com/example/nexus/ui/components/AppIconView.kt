@@ -20,10 +20,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Icon
@@ -187,6 +189,8 @@ fun NexusShortcutTile(
         DesktopItemType.SHORTCUT_UPDATER -> Icons.Rounded.SystemUpdate to listOf(Color(0xFF6366F1), Color(0xFF4338CA))
         DesktopItemType.SHORTCUT_DESKTOP_MODE -> Icons.Rounded.DesktopWindows to listOf(Color(0xFF8B5CF6), Color(0xFF0EA5E9))
         DesktopItemType.SHORTCUT_ECOSYSTEM -> Icons.Rounded.Hub to listOf(Color(0xFF0EA5E9), Color(0xFF34D399))
+        DesktopItemType.SHORTCUT_NEXUS_STORE -> Icons.Rounded.Storefront to listOf(Color(0xFF06B6D4), Color(0xFF10B981))
+        DesktopItemType.SHORTCUT_AI -> Icons.Rounded.AutoAwesome to listOf(Color(0xFF7C3AED), Color(0xFFEC4899))
         else -> Icons.Rounded.Apps to listOf(Color(0xFF0EA5E9), Color(0xFF14B8A6))
     }
 

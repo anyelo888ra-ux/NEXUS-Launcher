@@ -24,6 +24,21 @@ on:
         required: false
         default: false
         type: boolean
+      run_android:
+        description: 'Compilar y probar Android APK'
+        required: false
+        default: true
+        type: boolean
+      run_windows:
+        description: 'Compilar NEXUS Desktop y Browser (Windows)'
+        required: false
+        default: true
+        type: boolean
+      run_website:
+        description: 'Compilar y validar sitio web (GitHub Pages)'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -35,6 +50,65 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  prepare:
+    name: Resolve Release Tag & Metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      release_tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      use_target: ${{ steps.meta.outputs.use_target }}
+
+    steps:
+      - name: Resolve release tag & channel
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          AUTO_PRE="false"
+          USE_TARGET="false"
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+            if [ "$REF" != "refs/tags/$TAG" ]; then
+              USE_TARGET="true"
+            fi
+          elif [[ "$REF" == refs/tags/v* ]]; then
+            TAG="$REF_NAME"
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            TAG="pr-${RUN_NUMBER}"
+            AUTO_PRE="true"
+          else
+            TAG="v2.0.0-dev.${RUN_NUMBER}"
+            AUTO_PRE="true"
+            USE_TARGET="true"
+          fi
+
+          if ! echo "$TAG" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+            echo "ERROR: Tag inválido: $TAG"
+            exit 1
+          fi
+
+          IS_PRE="false"
+          if [ "$INPUT_PRERELEASE" = "true" ] || [ "$AUTO_PRE" = "true" ] || echo "$TAG" | grep -Eiq '(alpha|beta|rc|dev)'; then
+            IS_PRE="true"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+          echo "use_target=$USE_TARGET" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release Metadata"
+            echo "- Tag resuelto: \`$TAG\`"
+            echo "- Prerelease: \`$IS_PRE\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   quality-and-checks:
     name: Quality, Tests & Security Scan
     runs-on: ubuntu-latest
@@ -80,10 +154,12 @@ jobs:
           test -f settings.gradle.kts
           echo "Gradle project structure OK."
 
-      - name: Validate workflow YAML syntax
+      - name: Validate single workflow YAML syntax
         run: |
           python3 -c "
           import pathlib
+          wf_files = sorted(p.name for p in pathlib.Path('.github/workflows').glob('*.yml'))
+          assert wf_files == ['nexus-all-in-one.yml'], f'Expected single workflow file, found: {wf_files}'
           t = pathlib.Path('.github/workflows/nexus-all-in-one.yml').read_text(encoding='utf-8')
           assert '\t' not in t, 'Tab character found in workflow YAML'
           for k in ('name:', 'on:', 'permissions:', 'jobs:'):
@@ -107,6 +183,8 @@ jobs:
 
   android-build:
     name: Build & Test Android APK
+    needs: prepare
+    if: github.event_name != 'workflow_dispatch' || inputs.run_android != false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -178,12 +256,14 @@ jobs:
         run: ./gradlew :app:assembleRelease --stacktrace
 
       - name: Package Android APKs and SHA-256
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           mkdir -p artifacts/android
-          TAG_PART="${{ inputs.tag_name || github.ref_name }}"
-          SAFE_TAG=$(echo "$TAG_PART" | tr '/ ' '--')
+          SAFE_TAG=$(printf '%s' "$RELEASE_TAG" | tr -cd 'A-Za-z0-9._-')
           cp app/build/outputs/apk/debug/app-debug.apk "artifacts/android/NEXUS-Launcher-${SAFE_TAG}-debug.apk"
-          if [ "${{ steps.signing.outputs.signed }}" = "true" ] && [ -d app/build/outputs/apk/release ]; then
+          if [ "$SIGNED" = "true" ] && [ -d app/build/outputs/apk/release ]; then
             REL_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
             if [ -n "$REL_APK" ] && [ -f "$REL_APK" ]; then
               cp "$REL_APK" "artifacts/android/NEXUS-Launcher-${SAFE_TAG}-release.apk"
@@ -191,6 +271,13 @@ jobs:
           fi
           (cd artifacts/android && sha256sum *.apk > SHA256SUMS-android.txt)
           cat artifacts/android/SHA256SUMS-android.txt
+          {
+            echo "### Android APKs (\`${SAFE_TAG}\`)"
+            echo '```'
+            ls -lh artifacts/android/*.apk
+            cat artifacts/android/SHA256SUMS-android.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean temporary keystore
         if: always()
@@ -206,6 +293,7 @@ jobs:
 
   windows-desktop-build:
     name: Build Windows NEXUS Desktop
+    if: github.event_name != 'workflow_dispatch' || inputs.run_windows != false
     runs-on: windows-latest
     timeout-minutes: 25
     permissions:
@@ -219,6 +307,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: Verify branded NSIS installer assets
+        shell: bash
+        run: |
+          for asset in icon.ico installerSidebar.bmp installerHeader.bmp installer.nsh license-credits.txt; do
+            test -s "desktop/build/$asset" || { echo "ERROR: Missing desktop/build/$asset"; exit 1; }
+          done
+          echo "All branded NSIS installer assets verified."
 
       - name: Test NEXUS Desktop core
         run: node --test desktop/tests/desktop.test.js
@@ -238,6 +334,13 @@ jobs:
           cp desktop/dist/*.exe artifacts/desktop/
           (cd artifacts/desktop && sha256sum *.exe > SHA256SUMS-desktop.txt)
           cat artifacts/desktop/SHA256SUMS-desktop.txt
+          {
+            echo "### Windows NEXUS Desktop"
+            echo '```'
+            ls -lh artifacts/desktop/*.exe
+            cat artifacts/desktop/SHA256SUMS-desktop.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Windows Desktop artifacts
         uses: actions/upload-artifact@v4
@@ -249,6 +352,7 @@ jobs:
 
   windows-browser-build:
     name: Build Windows NEXUS Browser
+    if: github.event_name != 'workflow_dispatch' || inputs.run_windows != false
     runs-on: windows-latest
     timeout-minutes: 25
     permissions:
@@ -292,6 +396,7 @@ jobs:
 
   website-build:
     name: Build & Validate Website
+    if: github.event_name != 'workflow_dispatch' || inputs.run_website != false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -336,7 +441,7 @@ jobs:
   website-deploy:
     name: Deploy Website to GitHub Pages
     needs: website-build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: success() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -353,8 +458,8 @@ jobs:
 
   publish-release:
     name: Publish Unified GitHub Release
-    needs: [quality-and-checks, android-build, windows-desktop-build, windows-browser-build, website-build]
-    if: always() && !cancelled() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release != false))
+    needs: [prepare, quality-and-checks, android-build, windows-desktop-build, windows-browser-build, website-build]
+    if: always() && !cancelled() && needs.prepare.result == 'success' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release != false))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -368,52 +473,17 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Resolve release tag & channel
-        id: meta
+      - name: Exclude test reports, merge SHA-256 checksums & write release notes
         env:
-          INPUT_TAG: ${{ inputs.tag_name }}
-          INPUT_PRERELEASE: ${{ inputs.prerelease }}
-          REF: ${{ github.ref }}
-          REF_NAME: ${{ github.ref_name }}
-          RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          AUTO_PRE="false"
-          USE_TARGET="false"
-          if [ -n "$INPUT_TAG" ]; then
-            TAG="$INPUT_TAG"
-            if [ "$REF" != "refs/tags/$TAG" ]; then
-              USE_TARGET="true"
-            fi
-          elif [[ "$REF" == refs/tags/v* ]]; then
-            TAG="$REF_NAME"
-          else
-            TAG="v2.0.0-dev.${RUN_NUMBER}"
-            AUTO_PRE="true"
-            USE_TARGET="true"
-          fi
-
-          if ! echo "$TAG" | grep -Eq '^[A-Za-z0-9._-]+$'; then
-            echo "Tag inválido: $TAG"
-            exit 1
-          fi
-
-          IS_PRE="false"
-          if [ "$INPUT_PRERELEASE" = "true" ] || [ "$AUTO_PRE" = "true" ] || echo "$TAG" | grep -Eiq '(alpha|beta|rc|dev)'; then
-            IS_PRE="true"
-          fi
-
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
-          echo "use_target=$USE_TARGET" >> "$GITHUB_OUTPUT"
-
-      - name: Exclude test reports & merge SHA-256 checksums
-        env:
-          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
           QUALITY_RES: ${{ needs.quality-and-checks.result }}
           ANDROID_RES: ${{ needs.android-build.result }}
           DESKTOP_RES: ${{ needs.windows-desktop-build.result }}
           BROWSER_RES: ${{ needs.windows-browser-build.result }}
           WEBSITE_RES: ${{ needs.website-build.result }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
         run: |
           if [ ! -d release-assets ]; then
             echo "No se descargaron artefactos; abortando publicación."
@@ -427,25 +497,42 @@ jobs:
           mkdir -p release-final
           find release-assets -type f \( -name '*.apk' -o -name '*.exe' \) -exec cp {} release-final/ \;
           (cd release-final && sha256sum * > SHA256SUMS.txt)
-          cat <<EOF > release-notes.md
-          ## NEXUS Ecosystem ${RELEASE_TAG}
-
-          ### Estado automático de compilación por componente
-          - Quality & Security: \`${QUALITY_RES}\`
-          - Android Launcher APK: \`${ANDROID_RES}\`
-          - Windows NEXUS Desktop: \`${DESKTOP_RES}\`
-          - Windows NEXUS Browser: \`${BROWSER_RES}\`
-          - Website (GitHub Pages): \`${WEBSITE_RES}\`
-
-          Verifica siempre los hashes en \`SHA256SUMS.txt\` antes de instalar.
-          EOF
+          CHECKSUMS=$(cat release-final/SHA256SUMS.txt)
+          PRIMARY_APK_SHA=$(grep -E '\.apk$' release-final/SHA256SUMS.txt | head -n 1 | awk '{print $1}' || true)
+          {
+            echo "## NEXUS Ecosystem ${RELEASE_TAG}"
+            echo ""
+            echo "### Estado automático por componente"
+            echo "| Componente | Estado |"
+            echo "| :--- | :--- |"
+            echo "| Quality & Security | \`${QUALITY_RES}\` |"
+            echo "| Android Launcher APK | \`${ANDROID_RES}\` |"
+            echo "| Windows NEXUS Desktop | \`${DESKTOP_RES}\` |"
+            echo "| Windows NEXUS Browser | \`${BROWSER_RES}\` |"
+            echo "| Website (GitHub Pages) | \`${WEBSITE_RES}\` |"
+            echo ""
+            if [ -n "$PRIMARY_APK_SHA" ]; then
+              echo "SHA-256: ${PRIMARY_APK_SHA}"
+              echo ""
+            fi
+            echo "### Hashes SHA-256 completos"
+            echo '```text'
+            echo "$CHECKSUMS"
+            echo '```'
+            echo ""
+            echo "### Créditos y motor de virtualización"
+            echo "- NEXUS Desktop utiliza **Oracle VirtualBox** como motor oficial de virtualización: https://www.virtualbox.org/wiki/Downloads"
+            echo "- Sitio oficial: https://${OWNER}.github.io/${REPO_NAME}/"
+            echo "- Verifica siempre \`SHA256SUMS.txt\` antes de instalar."
+          } > release-notes.md
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create GitHub Release (never overwrite existing)
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
-          USE_TARGET: ${{ steps.meta.outputs.use_target }}
+          TAG: ${{ needs.prepare.outputs.release_tag }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          USE_TARGET: ${{ needs.prepare.outputs.use_target }}
           TARGET_SHA: ${{ github.sha }}
           REPO: ${{ github.repository }}
         run: |
@@ -465,3 +552,4 @@ jobs:
             ARGS+=(--prerelease)
           fi
           gh "${ARGS[@]}"
+          echo "Release publicada: https://github.com/${REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"

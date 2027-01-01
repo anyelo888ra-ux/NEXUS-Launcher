@@ -7,8 +7,9 @@ const DEFAULT_STATE = {
   settings: {
     theme: 'dark',
     language: 'es',
-    updateChannel: 'stable',
-    defaultHypervisor: 'qemu',
+    updateChannel: 'development',
+    defaultHypervisor: 'virtualbox',
+    setupCompleted: false,
     adbPath: '',
     vboxManagePath: '',
     autoProvisionNexusOnInstall: true,
@@ -37,11 +38,17 @@ class DesktopStore {
     }
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
+      const settings = { ...DEFAULT_STATE.settings, ...(parsed.settings || {}) };
+      // Migrar automáticamente cualquier configuración antigua de QEMU hacia VirtualBox
+      settings.defaultHypervisor = 'virtualbox';
+      const vms = Array.isArray(parsed.vms)
+        ? parsed.vms.map((vm) => ({ ...vm, hypervisor: 'virtualbox' }))
+        : [];
       return {
-        settings: { ...DEFAULT_STATE.settings, ...(parsed.settings || {}) },
-        vms: Array.isArray(parsed.vms) ? parsed.vms : [],
+        settings,
+        vms,
         downloads: Array.isArray(parsed.downloads) ? parsed.downloads : [],
-        logs: Array.isArray(parsed.logs) ? parsed.logs.slice(-200) : []
+        logs: Array.isArray(parsed.logs) ? parsed.logs.slice(-250) : []
       };
     } catch {
       return structuredClone(DEFAULT_STATE);
@@ -61,10 +68,16 @@ class DesktopStore {
       message,
       details
     });
-    if (this.state.logs.length > 200) {
-      this.state.logs = this.state.logs.slice(-200);
+    if (this.state.logs.length > 250) {
+      this.state.logs = this.state.logs.slice(-250);
     }
     this.save();
+  }
+
+  clearLogs() {
+    this.state.logs = [];
+    this.save();
+    return true;
   }
 
   deleteVm(vmId, { confirmed = false, removeFiles = false } = {}) {
@@ -98,6 +111,8 @@ class DesktopStore {
       storageDir: this.storageDir,
       vmsBytes: folderSize(path.join(this.storageDir, 'vms')),
       isosBytes: folderSize(path.join(this.storageDir, 'isos')),
+      apksBytes: folderSize(path.join(this.storageDir, 'apks')),
+      vboxBytes: folderSize(path.join(this.storageDir, 'virtualbox')),
       vmCount: this.state.vms.length
     };
   }

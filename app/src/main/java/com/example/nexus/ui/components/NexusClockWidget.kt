@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Icon
@@ -215,6 +217,7 @@ fun NexusBuiltInWidgetCard(
     onOpenSettings: () -> Unit,
     onOpenWallpapers: () -> Unit,
     onOpenUpdater: () -> Unit,
+    onOpenStore: () -> Unit = onOpenApps,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -310,9 +313,10 @@ fun NexusBuiltInWidgetCard(
                         modifier = Modifier.padding(horizontal = 2.dp)
                     )
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        QuickHubButton("Store", Icons.Rounded.Storefront, onOpenStore, Modifier.weight(1f))
                         QuickHubButton("Apps", Icons.Rounded.Apps, onOpenApps, Modifier.weight(1f))
                         QuickHubButton("Ajustes", Icons.Rounded.Settings, onOpenSettings, Modifier.weight(1f))
                         QuickHubButton("Fondos", Icons.Rounded.Wallpaper, onOpenWallpapers, Modifier.weight(1f))
@@ -370,13 +374,14 @@ private fun QuickHubButton(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
         modifier = modifier
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 2.dp)
         ) {
             Icon(
                 imageVector = icon,
@@ -387,7 +392,7 @@ private fun QuickHubButton(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
             )

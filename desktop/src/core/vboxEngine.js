@@ -2,7 +2,13 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
+
+const SNAPSHOT_NAME_RE = /^[A-Za-z0-9._ -]{1,48}$/;
+
+function isValidSnapshotName(name) {
+  return SNAPSHOT_NAME_RE.test(String(name || '').trim());
+}
 
 function runVbox(vboxManageBin, args, timeout = 30000) {
   return new Promise((resolve, reject) => {
@@ -29,7 +35,9 @@ function getVboxOsType(vm) {
 function buildVboxCreateCommands(vm) {
   const name = getVboxVmName(vm);
   const adbPort = Number.isInteger(vm.adbPort) && vm.adbPort >= 1024 && vm.adbPort <= 65535 ? vm.adbPort : 5555;
-  const vramMb = vm.profile === 'performance' ? 128 : vm.profile === 'balanced' ? 96 : 64;
+  const vramMb = Number.isFinite(vm.vramMb)
+    ? Math.max(32, Math.min(256, Math.round(vm.vramMb)))
+    : (vm.profile === 'performance' ? 128 : vm.profile === 'balanced' ? 96 : 64);
   const diskSizeMb = Math.max(8192, Math.min(262144, Number(vm.diskGb || 16) * 1024));
 
   const commands = [
@@ -43,6 +51,11 @@ function buildVboxCreateCommands(vm) {
       '--mouse', 'usbtablet',
       '--audio-enabled', 'on',
       '--ioapic', 'on',
+      '--nestedpaging', 'on',
+      '--paravirtprovider', 'default',
+      '--clipboard-mode', 'bidirectional',
+      '--draganddrop', 'bidirectional',
+      '--rtcuseutc', 'on',
       '--boot1', vm.isoPath ? 'dvd' : 'disk',
       '--boot2', 'disk',
       '--nic1', vm.networkMode === 'offline' ? 'none' : 'nat'
@@ -60,10 +73,14 @@ function buildVboxCreateCommands(vm) {
     commands.push(['storageattach', name, '--storagectl', 'SATA', '--port', '1', '--device', '0', '--type', 'dvddrive', '--medium', vm.isoPath]);
   }
 
+  if (vm.resolution && /^\d+x\d+$/.test(vm.resolution)) {
+    commands.push(['setextradata', name, 'CustomVideoMode1', `${vm.resolution}x32`]);
+  }
+
   return commands;
 }
 
-function buildVboxStartArgs(vm, { bootFromIso = false } = {}) {
+function buildVboxStartArgs(vm, { bootFromIso = false, headless = false } = {}) {
   const name = getVboxVmName(vm);
   const pre = [];
   if (bootFromIso && vm.isoPath) {
@@ -72,7 +89,7 @@ function buildVboxStartArgs(vm, { bootFromIso = false } = {}) {
   } else {
     pre.push(['modifyvm', name, '--boot1', 'disk', '--boot2', 'none']);
   }
-  return { pre, start: ['startvm', name, '--type', 'gui'] };
+  return { pre, start: ['startvm', name, '--type', headless ? 'headless' : 'gui'] };
 }
 
 function buildVboxStopArgs(vm, { force = false } = {}) {
@@ -83,6 +100,31 @@ function buildVboxStopArgs(vm, { force = false } = {}) {
 function buildVboxUnregisterArgs(vm, { deleteFiles = false } = {}) {
   const name = getVboxVmName(vm);
   return deleteFiles ? ['unregistervm', name, '--delete'] : ['unregistervm', name];
+}
+
+function parseSnapshotsOutput(output) {
+  const snapshots = [];
+  let current = null;
+  for (const line of String(output || '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    const nameMatch = trimmed.match(/^SnapshotName(?:-\d+)*="(.*)"$/);
+    if (nameMatch) {
+      if (current) snapshots.push(current);
+      current = { name: nameMatch[1], uuid: null, description: '' };
+      continue;
+    }
+    const uuidMatch = trimmed.match(/^SnapshotUUID(?:-\d+)*="([^"]+)"$/);
+    if (uuidMatch && current) {
+      current.uuid = uuidMatch[1];
+      continue;
+    }
+    const descMatch = trimmed.match(/^SnapshotDescription(?:-\d+)*="(.*)"$/);
+    if (descMatch && current) {
+      current.description = descMatch[1];
+    }
+  }
+  if (current) snapshots.push(current);
+  return snapshots;
 }
 
 class VirtualBoxVmManager {
@@ -117,9 +159,64 @@ class VirtualBoxVmManager {
     return { ok: true };
   }
 
+  async pause(vm) {
+    await runVbox(this.vboxManageBin, ['controlvm', getVboxVmName(vm), 'pause'], 10000);
+    return { ok: true };
+  }
+
+  async resume(vm) {
+    await runVbox(this.vboxManageBin, ['controlvm', getVboxVmName(vm), 'resume'], 10000);
+    return { ok: true };
+  }
+
   async remove(vm, { deleteFiles = false } = {}) {
     await runVbox(this.vboxManageBin, buildVboxUnregisterArgs(vm, { deleteFiles }), 30000);
     return { ok: true };
+  }
+
+  async listSnapshots(vm) {
+    try {
+      const { stdout } = await runVbox(
+        this.vboxManageBin,
+        ['snapshot', getVboxVmName(vm), 'list', '--machinereadable'],
+        10000
+      );
+      return parseSnapshotsOutput(stdout);
+    } catch {
+      return [];
+    }
+  }
+
+  async takeSnapshot(vm, snapshotName, description = 'Creado desde NEXUS Desktop') {
+    const cleanName = String(snapshotName || '').trim();
+    if (!isValidSnapshotName(cleanName)) {
+      throw new Error('Nombre de snapshot inválido (usa letras, números, espacios, ".", "_" o "-").');
+    }
+    const cleanDesc = String(description || '').slice(0, 180);
+    await runVbox(
+      this.vboxManageBin,
+      ['snapshot', getVboxVmName(vm), 'take', cleanName, '--description', cleanDesc],
+      60000
+    );
+    return { ok: true, name: cleanName };
+  }
+
+  async restoreSnapshot(vm, snapshotName) {
+    const cleanName = String(snapshotName || '').trim();
+    if (!isValidSnapshotName(cleanName)) {
+      throw new Error('Nombre de snapshot inválido.');
+    }
+    await runVbox(this.vboxManageBin, ['snapshot', getVboxVmName(vm), 'restore', cleanName], 60000);
+    return { ok: true, name: cleanName };
+  }
+
+  async deleteSnapshot(vm, snapshotName) {
+    const cleanName = String(snapshotName || '').trim();
+    if (!isValidSnapshotName(cleanName)) {
+      throw new Error('Nombre de snapshot inválido.');
+    }
+    await runVbox(this.vboxManageBin, ['snapshot', getVboxVmName(vm), 'delete', cleanName], 60000);
+    return { ok: true, name: cleanName };
   }
 
   async listRunningNames() {
@@ -130,14 +227,27 @@ class VirtualBoxVmManager {
       return [];
     }
   }
+
+  openGui() {
+    const dir = path.dirname(this.vboxManageBin);
+    const guiExe = process.platform === 'win32'
+      ? path.join(dir, 'VirtualBox.exe')
+      : 'virtualbox';
+    const candidate = process.platform === 'win32' && fs.existsSync(guiExe) ? guiExe : 'VirtualBox';
+    const child = spawn(candidate, [], { detached: true, stdio: 'ignore' });
+    child.unref();
+    return { ok: true };
+  }
 }
 
 module.exports = {
+  isValidSnapshotName,
   getVboxVmName,
   getVboxOsType,
   buildVboxCreateCommands,
   buildVboxStartArgs,
   buildVboxStopArgs,
   buildVboxUnregisterArgs,
+  parseSnapshotsOutput,
   VirtualBoxVmManager
 };
