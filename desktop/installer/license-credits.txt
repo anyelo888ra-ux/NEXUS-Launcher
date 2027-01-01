@@ -1,0 +1,44 @@
+========================================================================
+NEXUS DESKTOP — INFORMACIÓN, LICENCIA Y CRÉDITOS
+Versión de referencia: v2.0.0-dev.2
+Repositorio oficial: https://github.com/anyelo888ra-ux/NEXUS-Launcher
+Última release: https://github.com/anyelo888ra-ux/NEXUS-Launcher/releases/tag/v2.0.0-dev.2
+========================================================================
+
+1. SOBRE NEXUS DESKTOP
+NEXUS Desktop es el administrador oficial para Windows 10 y Windows 11
+del ecosistema NEXUS. Permite crear y administrar máquinas virtuales
+Android utilizando EXCLUSIVAMENTE Oracle VM VirtualBox, gestionar
+snapshots, descargar el APK oficial de NEXUS Launcher e instalarlo
+como pantalla de inicio predeterminada (con soporte root dentro de la VM).
+
+2. CRÉDITOS Y TECNOLOGÍAS DE TERCEROS
+
+• NEXUS Ecosystem (NEXUS Launcher, NEXUS Desktop, NEXUS Browser)
+  Autor: anyelo888ra-ux
+  Web: https://github.com/anyelo888ra-ux/NEXUS-Launcher
+
+• Oracle VM VirtualBox
+  Autor: Oracle Corporation
+  Descarga oficial: https://www.virtualbox.org/wiki/Downloads
+  Licencia: GPLv3 (paquete base) / Oracle PUEL (Extension Pack opcional)
+  Nota: Si VirtualBox no está instalado en tu PC, podrás descargarlo e
+  instalarlo con verificación SHA-256 desde el Asistente NEXUS integrado.
+
+• Android-x86 / Bliss OS / Android Open Source Project (AOSP)
+  Licencia: Apache 2.0 / GPL
+
+• Android SDK Platform Tools (ADB)
+  Autor: Google LLC (Android SDK License)
+
+• Electron y electron-builder
+  Autor: OpenJS Foundation & colaboradores (Licencia: MIT)
+
+3. ALCANCE DE SEGURIDAD
+- Los permisos de root se aplican únicamente dentro de la máquina virtual
+  Android seleccionada, nunca sobre tu sistema operativo Windows.
+- El instalador oficial de VirtualBox y los APKs se verifican mediante
+  SHA-256 antes de ejecutarse.
+
+Oracle y VirtualBox son marcas registradas de Oracle Corporation.
+Android es una marca registrada de Google LLC.

@@ -132,6 +132,7 @@ jobs:
 
       - name: Run AI Core, Desktop & Browser unit tests
         run: |
+          node desktop/scripts/generate-installer-assets.js
           node --test ai-core/tests/ai-core.test.js
           node --test desktop/tests/desktop.test.js
           node --test browser/tests/browser.test.js
@@ -308,11 +309,12 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Verify branded NSIS installer assets
+      - name: Generate & verify branded NSIS installer assets
         shell: bash
         run: |
-          for asset in icon.ico installerSidebar.bmp installerHeader.bmp installer.nsh license-credits.txt; do
-            test -s "desktop/build/$asset" || { echo "ERROR: Missing desktop/build/$asset"; exit 1; }
+          node desktop/scripts/generate-installer-assets.js
+          for asset in icon.ico icon.png installerSidebar.bmp installerHeader.bmp installer.nsh license-credits.txt; do
+            test -s "desktop/installer/$asset" || { echo "ERROR: Missing desktop/installer/$asset"; exit 1; }
           done
           echo "All branded NSIS installer assets verified."
 

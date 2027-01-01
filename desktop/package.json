@@ -11,7 +11,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test tests/*.test.js",
-    "dist:win": "electron-builder --win nsis portable"
+    "generate-assets": "node scripts/generate-installer-assets.js",
+    "dist:win": "node scripts/generate-installer-assets.js && electron-builder --win nsis portable"
   },
   "dependencies": {},
   "devDependencies": {
@@ -24,12 +25,12 @@
     "copyright": "Copyright © 2026-2027 NEXUS Ecosystem (anyelo888ra-ux). VirtualBox © Oracle Corporation.",
     "directories": {
       "output": "dist",
-      "buildResources": "build"
+      "buildResources": "installer"
     },
     "files": [
       "src/**/*",
-      "build/icon.png",
-      "build/icon.ico",
+      "installer/icon.png",
+      "installer/icon.ico",
       "package.json"
     ],
     "extraResources": [
@@ -39,7 +40,7 @@
       }
     ],
     "win": {
-      "icon": "build/icon.ico",
+      "icon": "installer/icon.ico",
       "target": [
         "nsis",
         "portable"
@@ -57,13 +58,13 @@
       "createStartMenuShortcut": true,
       "shortcutName": "NEXUS Desktop",
       "language": "1034",
-      "installerIcon": "build/icon.ico",
-      "uninstallerIcon": "build/icon.ico",
-      "installerHeaderIcon": "build/icon.ico",
-      "installerSidebar": "build/installerSidebar.bmp",
-      "installerHeader": "build/installerHeader.bmp",
-      "license": "build/license-credits.txt",
-      "include": "build/installer.nsh",
+      "installerIcon": "installer/icon.ico",
+      "uninstallerIcon": "installer/icon.ico",
+      "installerHeaderIcon": "installer/icon.ico",
+      "installerSidebar": "installer/installerSidebar.bmp",
+      "installerHeader": "installer/installerHeader.bmp",
+      "license": "installer/license-credits.txt",
+      "include": "installer/installer.nsh",
       "deleteAppDataOnUninstall": false
     }
   }

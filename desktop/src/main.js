@@ -82,7 +82,7 @@ function getCreditsList() {
 function createWindow() {
   Menu.setApplicationMenu(null);
 
-  const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
+  const iconPath = path.join(__dirname, '..', 'installer', 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 860,

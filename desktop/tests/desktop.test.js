@@ -272,11 +272,23 @@ test('launcher provisioner validates names, enforces confirmation, swaps launche
 });
 
 test('custom branded NSIS installer assets and config exist', () => {
+  const { ensureAssets, OUT_DIR } = require('../scripts/generate-installer-assets');
+  ensureAssets();
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
   assert.equal(pkg.version, '2.0.0-dev.2');
+  assert.equal(pkg.build.directories.buildResources, 'installer');
   assert.equal(pkg.build.nsis.language, '1034');
   for (const rel of ['icon.ico', 'icon.png', 'installerSidebar.bmp', 'installerHeader.bmp', 'installer.nsh', 'license-credits.txt']) {
-    const full = path.resolve(__dirname, '../build', rel);
+    const full = path.join(OUT_DIR, rel);
     assert.ok(fs.existsSync(full), `Missing installer asset: ${rel}`);
+    assert.ok(fs.statSync(full).size > 0, `Empty installer asset: ${rel}`);
   }
+  const pngHdr = fs.readFileSync(path.join(OUT_DIR, 'icon.png')).subarray(0, 8);
+  assert.deepEqual([...pngHdr], [137, 80, 78, 71, 13, 10, 26, 10]);
+  const icoHdr = fs.readFileSync(path.join(OUT_DIR, 'icon.ico')).subarray(0, 4);
+  assert.deepEqual([...icoHdr], [0, 0, 1, 0]);
+  const sideHdr = fs.readFileSync(path.join(OUT_DIR, 'installerSidebar.bmp')).subarray(0, 2).toString('ascii');
+  assert.equal(sideHdr, 'BM');
+  const headHdr = fs.readFileSync(path.join(OUT_DIR, 'installerHeader.bmp')).subarray(0, 2).toString('ascii');
+  assert.equal(headHdr, 'BM');
 });
