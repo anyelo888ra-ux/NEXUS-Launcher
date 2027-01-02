@@ -39,7 +39,7 @@ enum class AiBackendMode(val label: String) {
 class NexusLiveViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
-    private val geminiRepo = NexusGeminiRepository()
+    private val geminiRepo = NexusGeminiRepository(appContext)
     private val geminiHistory = mutableListOf<Content>()
     private var activeRequestJob: Job? = null
     private val sessionId = "nexus_live_${System.currentTimeMillis()}"

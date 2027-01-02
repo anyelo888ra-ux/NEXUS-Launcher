@@ -1,8 +1,10 @@
 package com.example.nexus.ai
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -50,7 +52,9 @@ data class GeminiStreamResult(
     val modelUsed: String
 )
 
-class NexusGeminiRepository {
+class NexusGeminiRepository(context: Context) {
+
+    private val appContext: Context = context.applicationContext ?: context
 
     private val sharedSystemInstruction: Content = content {
         text(
@@ -154,6 +158,24 @@ class NexusGeminiRepository {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel, FALLBACK_MODEL) }
     }
 
+    private fun ensureFirebaseReady() {
+        val alreadyPresent = FirebaseApp.getApps(appContext).isNotEmpty()
+        val app = ensureFirebaseAppInitialized(appContext)
+        if (app == null) {
+            if (!hasBundledFirebaseConfig(appContext)) {
+                throw IllegalStateException(
+                    "Este APK se compiló sin google-services.json (falta configuración de Firebase). Reinstala el APK nuevo compilado desde AI Studio o cambia al modo 'AI Core Local'."
+                )
+            }
+            throw IllegalStateException(
+                "No se pudo inicializar Firebase en este dispositivo/emulador. Reinicia NEXUS Launcher o usa el modo 'AI Core Local'."
+            )
+        }
+        if (!alreadyPresent) {
+            configureAppCheck(appContext, null)
+        }
+    }
+
     suspend fun streamReply(
         history: List<Content>,
         userPrompt: String,
@@ -162,6 +184,7 @@ class NexusGeminiRepository {
         imageSourceLabel: String? = null,
         onPartialText: (String, String) -> Unit
     ): GeminiStreamResult {
+        ensureFirebaseReady()
         val scaledBitmap = attachedImage?.let { scaleForGemini(it) }
         val now = Date()
         val dateStr = SimpleDateFormat("yyyy-MM-dd (EEEE) HH:mm", Locale("es", "ES")).format(now)
