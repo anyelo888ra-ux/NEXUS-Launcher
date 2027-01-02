@@ -359,8 +359,89 @@ async function runSafeAdbQuickAction({ adbBin, serial, action, execAdb = default
   return { ok: true, action, output: (stdout || stderr || 'Comando ejecutado').trim() };
 }
 
+const BOOTANIMATION_VERSIONS = ['9', '10', '11'];
+const ASSETS_DIR = path.resolve(__dirname, '..', '..', 'assets');
+
+function resolveBootAnimationZipPath(version) {
+  const ver = String(version || '').trim();
+  if (!BOOTANIMATION_VERSIONS.includes(ver)) {
+    throw new Error(`Versión de bootanimation no soportada: "${ver}". Usa 9, 10 o 11.`);
+  }
+  const fileName = `bootanimation-android${ver}.zip`;
+  const candidateDirs = [ASSETS_DIR];
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
+    candidateDirs.push(path.resolve(process.resourcesPath, 'assets'));
+  }
+  for (const dir of candidateDirs) {
+    const resolved = path.resolve(dir, fileName);
+    if (!resolved.startsWith(dir + path.sep)) {
+      throw new Error('Ruta de bootanimation inválida.');
+    }
+    if (fs.existsSync(resolved)) {
+      return resolved;
+    }
+  }
+  throw new Error(`No se encontró ${fileName} en desktop/assets/.`);
+}
+
+async function installBootAnimation({
+  adbBin,
+  serial,
+  version = '9',
+  confirmed = false,
+  execAdb = defaultExecAdb
+}) {
+  if (!adbBin) throw new Error('ADB no está disponible.');
+  if (!isValidSerial(serial)) throw new Error('Dirección/serial ADB no válido.');
+  if (!confirmed) {
+    throw new Error('Debes confirmar antes de escribir /system/media/bootanimation.zip en la VM.');
+  }
+  const zipPath = resolveBootAnimationZipPath(version);
+  if (serial.includes(':')) {
+    await execAdb(adbBin, ['connect', serial], 15000).catch(() => {});
+  }
+  await execAdb(adbBin, ['-s', serial, 'root'], 15000).catch(() => {});
+  await execAdb(
+    adbBin,
+    ['-s', serial, 'shell', 'mount -o remount,rw /system && if [ -f /system/media/bootanimation.zip ] && [ ! -f /system/media/bootanimation.zip.bak ]; then cp /system/media/bootanimation.zip /system/media/bootanimation.zip.bak; fi && mkdir -p /system/media'],
+    20000
+  );
+  await execAdb(adbBin, ['-s', serial, 'push', zipPath, '/system/media/bootanimation.zip'], 45000);
+  await execAdb(adbBin, ['-s', serial, 'shell', 'chmod 644 /system/media/bootanimation.zip && sync'], 15000);
+  return {
+    ok: true,
+    version: String(version).trim(),
+    fileName: path.basename(zipPath),
+    targetPath: '/system/media/bootanimation.zip'
+  };
+}
+
+async function restoreStockBootAnimation({
+  adbBin,
+  serial,
+  confirmed = false,
+  execAdb = defaultExecAdb
+}) {
+  if (!adbBin) throw new Error('ADB no está disponible.');
+  if (!isValidSerial(serial)) throw new Error('Dirección/serial ADB no válido.');
+  if (!confirmed) {
+    throw new Error('Debes confirmar antes de restaurar la animación de arranque original.');
+  }
+  if (serial.includes(':')) {
+    await execAdb(adbBin, ['connect', serial], 15000).catch(() => {});
+  }
+  await execAdb(adbBin, ['-s', serial, 'root'], 15000).catch(() => {});
+  const res = await execAdb(
+    adbBin,
+    ['-s', serial, 'shell', 'mount -o remount,rw /system && if [ -f /system/media/bootanimation.zip.bak ]; then cp /system/media/bootanimation.zip.bak /system/media/bootanimation.zip && chmod 644 /system/media/bootanimation.zip && echo restored_backup; else rm -f /system/media/bootanimation.zip && echo removed_custom; fi && sync'],
+    20000
+  );
+  return { ok: true, output: (res.stdout || '').trim() };
+}
+
 module.exports = {
   NEXUS_PACKAGE,
+  BOOTANIMATION_VERSIONS,
   SAFE_ADB_ACTIONS,
   isValidPackageName,
   isValidSerial,
@@ -371,9 +452,12 @@ module.exports = {
   parseHomeActivityForNexus,
   buildStockLauncherActionArgs,
   buildRestoreStockLauncherArgs,
+  resolveBootAnimationZipPath,
   listAdbDevices,
   provisionNexusLauncherInVm,
   restoreStockLauncher,
+  installBootAnimation,
+  restoreStockBootAnimation,
   installAnyApk,
   runSafeAdbQuickAction
 };

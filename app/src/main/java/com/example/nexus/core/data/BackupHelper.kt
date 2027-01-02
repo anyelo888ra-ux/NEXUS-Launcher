@@ -11,6 +11,7 @@ import com.example.nexus.core.model.IconPackStyle
 import com.example.nexus.core.model.IconShapePreset
 import com.example.nexus.core.model.LauncherSettings
 import com.example.nexus.core.model.LayoutProfile
+import com.example.nexus.core.model.LockScreenClockStyle
 import com.example.nexus.core.model.ThemeMode
 import com.example.nexus.core.model.UpdateChannel
 import org.json.JSONObject
@@ -70,12 +71,22 @@ object SettingsBackupCodec {
         data.put("nexusSearchBaseUrl", settings.nexusSearchBaseUrl)
         data.put("nexusAiBaseUrl", settings.nexusAiBaseUrl)
         data.put("aiSaveHistory", settings.aiSaveHistory)
+        data.put("heyNexusEnabled", settings.heyNexusEnabled)
+        data.put("aiVoiceRepliesEnabled", settings.aiVoiceRepliesEnabled)
+        data.put("aiVoiceRate", settings.aiVoiceRate.toDouble())
+        data.put("aiContinuousMode", settings.aiContinuousMode)
         data.put("nexusDesktopHost", settings.nexusDesktopHost)
         data.put("browserHomeUrl", settings.browserHomeUrl)
         data.put("browserHttpsOnly", settings.browserHttpsOnly)
         data.put("privacySaveSearchHistory", settings.privacySaveSearchHistory)
         data.put("securityBlockHttpLinks", settings.securityBlockHttpLinks)
         data.put("autoBackupReminder", settings.autoBackupReminder)
+        data.put("lockScreenEnabled", settings.lockScreenEnabled)
+        data.put("lockScreenOnWake", settings.lockScreenOnWake)
+        data.put("lockScreenClockStyle", settings.lockScreenClockStyle.name)
+        data.put("lockScreenOwnerText", settings.lockScreenOwnerText)
+        data.put("lockScreenShowDevicePulse", settings.lockScreenShowDevicePulse)
+        data.put("lockScreenShowQuickActions", settings.lockScreenShowQuickActions)
         root.put("settings", data)
         return root.toString(2)
     }
@@ -132,12 +143,22 @@ object SettingsBackupCodec {
                 nexusSearchBaseUrl = data.optString("nexusSearchBaseUrl", base.nexusSearchBaseUrl),
                 nexusAiBaseUrl = data.optString("nexusAiBaseUrl", base.nexusAiBaseUrl),
                 aiSaveHistory = data.optBoolean("aiSaveHistory", base.aiSaveHistory),
+                heyNexusEnabled = data.optBoolean("heyNexusEnabled", base.heyNexusEnabled),
+                aiVoiceRepliesEnabled = data.optBoolean("aiVoiceRepliesEnabled", base.aiVoiceRepliesEnabled),
+                aiVoiceRate = data.optDouble("aiVoiceRate", base.aiVoiceRate.toDouble()).toFloat().coerceIn(0.7f, 1.5f),
+                aiContinuousMode = data.optBoolean("aiContinuousMode", base.aiContinuousMode),
                 nexusDesktopHost = data.optString("nexusDesktopHost", base.nexusDesktopHost),
                 browserHomeUrl = data.optString("browserHomeUrl", base.browserHomeUrl),
                 browserHttpsOnly = data.optBoolean("browserHttpsOnly", base.browserHttpsOnly),
                 privacySaveSearchHistory = data.optBoolean("privacySaveSearchHistory", base.privacySaveSearchHistory),
                 securityBlockHttpLinks = data.optBoolean("securityBlockHttpLinks", base.securityBlockHttpLinks),
-                autoBackupReminder = data.optBoolean("autoBackupReminder", base.autoBackupReminder)
+                autoBackupReminder = data.optBoolean("autoBackupReminder", base.autoBackupReminder),
+                lockScreenEnabled = data.optBoolean("lockScreenEnabled", base.lockScreenEnabled),
+                lockScreenOnWake = data.optBoolean("lockScreenOnWake", base.lockScreenOnWake),
+                lockScreenClockStyle = enumOr("lockScreenClockStyle", base.lockScreenClockStyle, LockScreenClockStyle.entries.toTypedArray()),
+                lockScreenOwnerText = data.optString("lockScreenOwnerText", base.lockScreenOwnerText).take(64),
+                lockScreenShowDevicePulse = data.optBoolean("lockScreenShowDevicePulse", base.lockScreenShowDevicePulse),
+                lockScreenShowQuickActions = data.optBoolean("lockScreenShowQuickActions", base.lockScreenShowQuickActions)
             )
         }
 }

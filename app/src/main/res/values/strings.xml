@@ -22,4 +22,11 @@
     <string name="default_launcher_active">NEXUS Launcher está activo como predeterminado</string>
     <string name="error_no_app_found">No se pudo abrir la aplicación.</string>
     <string name="error_no_store_found">No se encontró una tienda compatible en este dispositivo.</string>
+    <string name="nexus_ai_live_title">NEXUS.AI Live</string>
+    <string name="cd_ai_mic_toggle">Activar o detener micrófono de voz</string>
+    <string name="cd_ai_camera_toggle">Activar o desactivar cámara en vivo</string>
+    <string name="cd_ai_camera_flip">Cambiar entre cámara frontal y trasera</string>
+    <string name="cd_ai_screen_share_toggle">Compartir o detener pantalla en vivo</string>
+    <string name="cd_ai_voice_mute">Silenciar o activar respuestas por voz</string>
+    <string name="cd_ai_analyze_frame">Analizar vista actual con IA</string>
 </resources>

@@ -559,6 +559,40 @@ function bindTabEvents() {
       showToast(`Launcher restaurado: ${activeVm.stockLauncherPackage}`, 'ok');
     } catch (err) { showToast(err.message, 'error'); }
   };
+  if (byId('btnInstallBootAnim')) byId('btnInstallBootAnim').onclick = async () => {
+    const serial = byId('provSerial')?.value.trim();
+    const version = byId('bootAnimVersion')?.value || '9';
+    const confirmed = Boolean(byId('bootAnimConfirm')?.checked);
+    if (!confirmed) {
+      return showToast('Marca la casilla de confirmación antes de instalar la bootanimation.', 'error');
+    }
+    try {
+      showToast(`Instalando bootanimation Android ${version}…`);
+      const res = await api.installBootAnimation({ serial, version, confirmed });
+      adbOutput = `Bootanimation instalada: ${res.fileName} → ${res.targetPath} (reinicia la VM para verla)`;
+      showToast(`Bootanimation Android ${res.version} instalada`, 'ok');
+    } catch (err) {
+      adbOutput = `Error bootanimation: ${err.message}`;
+      showToast(err.message, 'error');
+    }
+    render();
+  };
+  if (byId('btnRestoreBootAnim')) byId('btnRestoreBootAnim').onclick = async () => {
+    const serial = byId('provSerial')?.value.trim();
+    const confirmed = Boolean(byId('bootAnimConfirm')?.checked);
+    if (!confirmed) {
+      return showToast('Marca la casilla de confirmación antes de restaurar la bootanimation.', 'error');
+    }
+    try {
+      const res = await api.restoreBootAnimation({ serial, confirmed });
+      adbOutput = `Bootanimation restaurada: ${res.output || 'listo'}`;
+      showToast('Bootanimation original restaurada', 'ok');
+    } catch (err) {
+      adbOutput = `Error al restaurar: ${err.message}`;
+      showToast(err.message, 'error');
+    }
+    render();
+  };
 
   // Descargas, almacenamiento, sistema, logs
   if (byId('dlOpenFolderBtn')) byId('dlOpenFolderBtn').onclick = () => api.openFolder('');

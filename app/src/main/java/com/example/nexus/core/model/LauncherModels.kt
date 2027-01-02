@@ -79,6 +79,7 @@ enum class GestureAction(val label: String) {
     OPEN_WIDGETS("Gestionar widgets"),
     EXPAND_NOTIFICATIONS("Panel de notificaciones"),
     DESKTOP_MENU("Menú del escritorio"),
+    LOCK_SCREEN("Bloquear (NEXUS Lock)"),
     NONE("Ninguna")
 }
 
@@ -103,6 +104,12 @@ enum class ClockStyle(val label: String) {
     NEXUS_DISPLAY("Minimal NEXUS"),
     COMPACT_ROW("Compacto"),
     HIDDEN("Oculto")
+}
+
+enum class LockScreenClockStyle(val label: String) {
+    GLASS_DISPLAY("NEXUS Glass"),
+    STACKED_VERTICAL("Vertical"),
+    CYBER_MONO("Retro Mono")
 }
 
 @Immutable
@@ -134,7 +141,8 @@ enum class DesktopItemType {
     SHORTCUT_DESKTOP_MODE,
     SHORTCUT_ECOSYSTEM,
     SHORTCUT_NEXUS_STORE,
-    SHORTCUT_AI
+    SHORTCUT_AI,
+    SHORTCUT_LOCK_SCREEN
 }
 
 @Immutable
@@ -264,12 +272,27 @@ data class LauncherSettings(
     val nexusSearchBaseUrl: String = "http://127.0.0.1:8787",
     val nexusAiBaseUrl: String = "http://127.0.0.1:8790",
     val aiSaveHistory: Boolean = true,
+    val heyNexusEnabled: Boolean = false,
+    val aiVoiceRepliesEnabled: Boolean = true,
+    val aiVoiceRate: Float = 1.05f,
+    val aiContinuousMode: Boolean = true,
     val nexusDesktopHost: String = "",
     val browserHomeUrl: String = "https://www.android-x86.org/",
     val browserHttpsOnly: Boolean = true,
     val privacySaveSearchHistory: Boolean = true,
     val securityBlockHttpLinks: Boolean = true,
-    val autoBackupReminder: Boolean = false
+    val autoBackupReminder: Boolean = false,
+
+    // Pantalla de bloqueo personalizada NEXUS
+    val lockScreenEnabled: Boolean = true,
+    val lockScreenOnWake: Boolean = false,
+    val lockScreenClockStyle: LockScreenClockStyle = LockScreenClockStyle.GLASS_DISPLAY,
+    val lockScreenOwnerText: String = "NEXUS OS · Powered by Android",
+    val lockScreenShowDevicePulse: Boolean = true,
+    val lockScreenShowQuickActions: Boolean = true,
+    val lockScreenPinHash: String = "",
+    val lockScreenPinSalt: String = "",
+    val lockScreenShortcutSyncedV1: Boolean = false
 )
 
 enum class AppScreen {

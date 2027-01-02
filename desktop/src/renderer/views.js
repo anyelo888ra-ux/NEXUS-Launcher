@@ -574,6 +574,26 @@ window.NEXUS_VIEWS = (() => {
       </div>
 
       <div class="card">
+        <h3>4. Animación de arranque (Bootanimation Android 9 / 10 / 11)</h3>
+        <p class="subtitle" style="margin-bottom:10px">Instala la animación oficial sin compresión (<code>ZIP_STORED</code>) en <code>/system/media/bootanimation.zip</code> de tu VM con root. Se crea respaldo automático si existe una previa.</p>
+        <div class="form-grid">
+          <div>
+            <label>Edición de bootanimation</label>
+            <select id="bootAnimVersion">
+              <option value="9" ${String(activeVm?.androidVersion || '9') === '9' ? 'selected' : ''}>Android 9 · Pie Edition (Cian / Índigo)</option>
+              <option value="10" ${String(activeVm?.androidVersion) === '10' ? 'selected' : ''}>Android 10 · Q Edition (Esmeralda / Teal)</option>
+              <option value="11" ${String(activeVm?.androidVersion) === '11' ? 'selected' : ''}>Android 11 · R Edition (Violeta / Índigo)</option>
+            </select>
+          </div>
+        </div>
+        <label class="check-row" style="margin-top:8px"><input id="bootAnimConfirm" type="checkbox" /> Confirmo modificar <code>/system/media/bootanimation.zip</code> en esta VM (requiere /system en lectura/escritura y root).</label>
+        <div class="row" style="margin-top:12px">
+          <button class="btn secondary" id="btnInstallBootAnim" type="button">Instalar bootanimation</button>
+          <button class="btn ghost" id="btnRestoreBootAnim" type="button">Restaurar original</button>
+        </div>
+      </div>
+
+      <div class="card">
         <h3>Progreso de ejecución</h3>
         <div id="provStepsBox">${renderStepList(provisionSteps)}</div>
       </div>`;

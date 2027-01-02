@@ -100,6 +100,7 @@ import com.example.nexus.core.model.LauncherSettings
 import com.example.nexus.core.model.LayoutProfile
 import com.example.nexus.core.model.ThemeMode
 import com.example.nexus.core.model.UpdateChannel
+import com.example.nexus.lockscreen.LockScreenSettingsSection
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -114,6 +115,9 @@ fun NexusSettingsScreen(
     onNavigate: (AppScreen) -> Unit,
     onExportSettingsJson: () -> String = { "{}" },
     onImportSettingsJson: (String) -> Unit = {},
+    onSetLockPin: (String) -> Unit = {},
+    onClearLockPin: () -> Unit = {},
+    onTestLockScreen: () -> Unit = {},
     onResetAll: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -324,6 +328,15 @@ fun NexusSettingsScreen(
                     }
                 }
 
+                // 1b. Pantalla de bloqueo NEXUS
+                LockScreenSettingsSection(
+                    settings = settings,
+                    onUpdateSettings = onUpdateSettings,
+                    onSetPin = onSetLockPin,
+                    onClearPin = onClearLockPin,
+                    onTestLockScreen = onTestLockScreen
+                )
+
                 // 2. Pantalla
                 SettingsSection("Pantalla", Icons.Rounded.DisplaySettings) {
                     Text("Perfil de diseño", style = MaterialTheme.typography.labelLarge)
@@ -487,7 +500,7 @@ fun NexusSettingsScreen(
                 }
 
                 SettingsSection("Integraciones", Icons.Rounded.Hub) {
-                    LinkRow(Icons.Rounded.AutoAwesome, "NEXUS AI Core", "Asistente local y adaptador seguro sin claves en cliente") {
+                    LinkRow(Icons.Rounded.AutoAwesome, "NEXUS.AI Live (Gemini Real)", "Voz bidireccional, \"Hey Nexus\", cámara y pantalla compartida") {
                         onNavigate(AppScreen.AI_ASSISTANT)
                     }
                     OutlinedTextField(

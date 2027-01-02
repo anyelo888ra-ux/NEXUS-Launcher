@@ -44,8 +44,12 @@ const {
   parseDefaultLauncherOutput,
   buildStockLauncherActionArgs,
   buildRestoreStockLauncherArgs,
+  BOOTANIMATION_VERSIONS,
+  resolveBootAnimationZipPath,
   provisionNexusLauncherInVm,
   restoreStockLauncher,
+  installBootAnimation,
+  restoreStockBootAnimation,
   runSafeAdbQuickAction
 } = require('../src/core/launcherProvisioner');
 const { DesktopStore } = require('../src/core/store');
@@ -392,3 +396,70 @@ test('custom branded NSIS installer assets and config exist', () => {
   const headHdr = fs.readFileSync(path.join(OUT_DIR, 'installerHeader.bmp')).subarray(0, 2).toString('ascii');
   assert.equal(headHdr, 'BM');
 });
+
+test('bootanimation zips for Android 9, 10, and 11 are uncompressed ZIP_STORED and installer validates input', async () => {
+  assert.deepEqual(BOOTANIMATION_VERSIONS, ['9', '10', '11']);
+  assert.throws(() => resolveBootAnimationZipPath('12'), /no soportada/);
+  assert.throws(() => resolveBootAnimationZipPath('../etc'), /no soportada/);
+
+  for (const ver of BOOTANIMATION_VERSIONS) {
+    const zipPath = resolveBootAnimationZipPath(ver);
+    const buf = fs.readFileSync(zipPath);
+    assert.ok(buf.length > 500_000, `bootanimation-android${ver}.zip unexpectedly small`);
+    // Verify all local file headers use compression method 0 (ZIP_STORED) and desc.txt uses Unix LF
+    let offset = 0;
+    let entryCount = 0;
+    let foundDesc = false;
+    while (offset + 30 <= buf.length && buf.readUInt32LE(offset) === 0x04034b50) {
+      const method = buf.readUInt16LE(offset + 8);
+      const compSize = buf.readUInt32LE(offset + 18);
+      const uncompSize = buf.readUInt32LE(offset + 22);
+      const nameLen = buf.readUInt16LE(offset + 26);
+      const extraLen = buf.readUInt16LE(offset + 28);
+      const name = buf.subarray(offset + 30, offset + 30 + nameLen).toString('utf8');
+      const dataStart = offset + 30 + nameLen + extraLen;
+      assert.equal(method, 0, `Entry ${name} in Android ${ver} zip must be uncompressed (method 0)`);
+      assert.equal(compSize, uncompSize, `Size mismatch for ${name} in Android ${ver} zip`);
+      if (name === 'desc.txt') {
+        foundDesc = true;
+        const desc = buf.subarray(dataStart, dataStart + uncompSize).toString('utf8');
+        assert.ok(!desc.includes('\r'), `desc.txt in Android ${ver} zip must use Unix LF only`);
+        assert.ok(desc.startsWith('1280 720 24\n'), `desc.txt header mismatch for Android ${ver}`);
+      }
+      offset = dataStart + compSize;
+      entryCount += 1;
+    }
+    assert.ok(entryCount >= 10, `Android ${ver} zip should contain frames`);
+    assert.equal(foundDesc, true, `Android ${ver} zip must include desc.txt`);
+  }
+
+  await assert.rejects(
+    () => installBootAnimation({ adbBin: '/usr/bin/adb', serial: '127.0.0.1:5555', version: '10', confirmed: false }),
+    /confirmar/
+  );
+  const calls = [];
+  const mockExecAdb = async (_bin, args) => {
+    calls.push(args.join(' '));
+    return { stdout: 'restored_backup' };
+  };
+  const installed = await installBootAnimation({
+    adbBin: '/usr/bin/adb',
+    serial: '192.168.42.135:5555',
+    version: '11',
+    confirmed: true,
+    execAdb: mockExecAdb
+  });
+  assert.equal(installed.ok, true);
+  assert.equal(installed.version, '11');
+  assert.ok(calls.some((c) => c.includes('push ') && c.endsWith('/system/media/bootanimation.zip')));
+  assert.ok(calls.some((c) => c.includes('chmod 644 /system/media/bootanimation.zip')));
+
+  const restored = await restoreStockBootAnimation({
+    adbBin: '/usr/bin/adb',
+    serial: '192.168.42.135:5555',
+    confirmed: true,
+    execAdb: mockExecAdb
+  });
+  assert.equal(restored.ok, true);
+});
+

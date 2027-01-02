@@ -22,6 +22,8 @@ const {
   listAdbDevices,
   provisionNexusLauncherInVm,
   restoreStockLauncher,
+  installBootAnimation,
+  restoreStockBootAnimation,
   installAnyApk,
   runSafeAdbQuickAction
 } = require('./core/launcherProvisioner');
@@ -720,6 +722,31 @@ function registerIpc() {
       mode
     });
     store.log('info', `Launcher anterior restaurado: ${stockPackage}`, res);
+    return res;
+  });
+
+  ipcMain.handle('nexus:install-bootanimation', async (_, payload = {}) => {
+    const hw = detectHardware({ targetDir: store.storageDir });
+    const bins = getEffectiveBins(hw);
+    const res = await installBootAnimation({
+      adbBin: bins.adbBin,
+      serial: payload.serial,
+      version: payload.version,
+      confirmed: Boolean(payload.confirmed)
+    });
+    store.log('info', `Bootanimation Android ${res.version} instalada en ${payload.serial}`, res);
+    return res;
+  });
+
+  ipcMain.handle('nexus:restore-bootanimation', async (_, payload = {}) => {
+    const hw = detectHardware({ targetDir: store.storageDir });
+    const bins = getEffectiveBins(hw);
+    const res = await restoreStockBootAnimation({
+      adbBin: bins.adbBin,
+      serial: payload.serial,
+      confirmed: Boolean(payload.confirmed)
+    });
+    store.log('info', `Bootanimation original restaurada en ${payload.serial}`, res);
     return res;
   });
 

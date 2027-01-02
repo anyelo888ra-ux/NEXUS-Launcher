@@ -111,6 +111,11 @@ class LauncherRepository(
                 page = 0, position = 7,
                 type = DesktopItemType.SHORTCUT_DESKTOP_MODE.name,
                 label = "Modo PC"
+            ),
+            DesktopItemEntity(
+                page = 0, position = 8,
+                type = DesktopItemType.SHORTCUT_LOCK_SCREEN.name,
+                label = "Bloquear"
             )
         )
 
@@ -124,14 +129,14 @@ class LauncherRepository(
                 FolderEntity(
                     name = "Sistema",
                     page = 0,
-                    position = 8,
+                    position = 9,
                     packagesCsv = utilityCandidates.joinToString(",") { it.packageName }
                 )
             )
             seedItems.add(
                 DesktopItemEntity(
                     page = 0,
-                    position = 8,
+                    position = 9,
                     type = DesktopItemType.FOLDER.name,
                     folderId = folderId,
                     label = "Sistema"
@@ -147,7 +152,7 @@ class LauncherRepository(
             seedItems.add(
                 DesktopItemEntity(
                     page = 0,
-                    position = 9 + idx,
+                    position = 10 + idx,
                     type = DesktopItemType.APP.name,
                     packageName = app.packageName,
                     activityName = app.activityName,
@@ -200,7 +205,8 @@ class LauncherRepository(
         settingsStore.update {
             it.copy(
                 initialSeedDone = true,
-                builtInShortcutsSyncedV2 = true
+                builtInShortcutsSyncedV2 = true,
+                lockScreenShortcutSyncedV1 = true
             )
         }
     }
@@ -238,6 +244,23 @@ class LauncherRepository(
             dao.insertDesktopItems(toInsert)
         }
         settingsStore.update { it.copy(builtInShortcutsSyncedV2 = true) }
+    }
+
+    suspend fun syncLockScreenShortcutV1() {
+        val existing = dao.getAllDesktopItems()
+        val hasLockShortcut = existing.any { it.type == DesktopItemType.SHORTCUT_LOCK_SCREEN.name }
+        if (!hasLockShortcut) {
+            val nextPos = (existing.filter { !it.isInDock && it.page == 0 }.maxOfOrNull { it.position } ?: -1) + 1
+            dao.insertDesktopItem(
+                DesktopItemEntity(
+                    page = 0,
+                    position = nextPos,
+                    type = DesktopItemType.SHORTCUT_LOCK_SCREEN.name,
+                    label = "Bloquear"
+                )
+            )
+        }
+        settingsStore.update { it.copy(lockScreenShortcutSyncedV1 = true) }
     }
 
     suspend fun addAppToHome(app: InstalledApp, page: Int, isInDock: Boolean = false): Boolean {

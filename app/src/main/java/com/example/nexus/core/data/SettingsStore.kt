@@ -20,6 +20,7 @@ import com.example.nexus.core.model.IconPackStyle
 import com.example.nexus.core.model.IconShapePreset
 import com.example.nexus.core.model.LauncherSettings
 import com.example.nexus.core.model.LayoutProfile
+import com.example.nexus.core.model.LockScreenClockStyle
 import com.example.nexus.core.model.ThemeMode
 import com.example.nexus.core.model.UpdateChannel
 import com.example.nexus.core.model.WallpaperSourceType
@@ -94,12 +95,26 @@ class SettingsStore(private val context: Context) {
         val NEXUS_SEARCH_URL = stringPreferencesKey("nexus_search_url")
         val NEXUS_AI_URL = stringPreferencesKey("nexus_ai_url")
         val AI_SAVE_HISTORY = booleanPreferencesKey("ai_save_history")
+        val HEY_NEXUS_ENABLED = booleanPreferencesKey("hey_nexus_enabled")
+        val AI_VOICE_REPLIES_ENABLED = booleanPreferencesKey("ai_voice_replies_enabled")
+        val AI_VOICE_RATE = floatPreferencesKey("ai_voice_rate")
+        val AI_CONTINUOUS_MODE = booleanPreferencesKey("ai_continuous_mode")
         val NEXUS_DESKTOP_HOST = stringPreferencesKey("nexus_desktop_host")
         val BROWSER_HOME_URL = stringPreferencesKey("browser_home_url")
         val BROWSER_HTTPS_ONLY = booleanPreferencesKey("browser_https_only")
         val PRIVACY_SAVE_SEARCH_HISTORY = booleanPreferencesKey("privacy_save_search_history")
         val SECURITY_BLOCK_HTTP = booleanPreferencesKey("security_block_http")
         val AUTO_BACKUP_REMINDER = booleanPreferencesKey("auto_backup_reminder")
+
+        val LOCK_SCREEN_ENABLED = booleanPreferencesKey("lock_screen_enabled")
+        val LOCK_SCREEN_ON_WAKE = booleanPreferencesKey("lock_screen_on_wake")
+        val LOCK_SCREEN_CLOCK_STYLE = stringPreferencesKey("lock_screen_clock_style")
+        val LOCK_SCREEN_OWNER_TEXT = stringPreferencesKey("lock_screen_owner_text")
+        val LOCK_SCREEN_SHOW_PULSE = booleanPreferencesKey("lock_screen_show_pulse")
+        val LOCK_SCREEN_SHOW_QUICK_ACTIONS = booleanPreferencesKey("lock_screen_show_quick_actions")
+        val LOCK_SCREEN_PIN_HASH = stringPreferencesKey("lock_screen_pin_hash")
+        val LOCK_SCREEN_PIN_SALT = stringPreferencesKey("lock_screen_pin_salt")
+        val LOCK_SCREEN_SHORTCUT_SYNCED_V1 = booleanPreferencesKey("lock_screen_shortcut_synced_v1")
     }
 
     val settingsFlow: Flow<LauncherSettings> = context.nexusSettingsDataStore.data
@@ -173,12 +188,26 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.NEXUS_SEARCH_URL] = updated.nexusSearchBaseUrl
             prefs[Keys.NEXUS_AI_URL] = updated.nexusAiBaseUrl
             prefs[Keys.AI_SAVE_HISTORY] = updated.aiSaveHistory
+            prefs[Keys.HEY_NEXUS_ENABLED] = updated.heyNexusEnabled
+            prefs[Keys.AI_VOICE_REPLIES_ENABLED] = updated.aiVoiceRepliesEnabled
+            prefs[Keys.AI_VOICE_RATE] = updated.aiVoiceRate
+            prefs[Keys.AI_CONTINUOUS_MODE] = updated.aiContinuousMode
             prefs[Keys.NEXUS_DESKTOP_HOST] = updated.nexusDesktopHost
             prefs[Keys.BROWSER_HOME_URL] = updated.browserHomeUrl
             prefs[Keys.BROWSER_HTTPS_ONLY] = updated.browserHttpsOnly
             prefs[Keys.PRIVACY_SAVE_SEARCH_HISTORY] = updated.privacySaveSearchHistory
             prefs[Keys.SECURITY_BLOCK_HTTP] = updated.securityBlockHttpLinks
             prefs[Keys.AUTO_BACKUP_REMINDER] = updated.autoBackupReminder
+
+            prefs[Keys.LOCK_SCREEN_ENABLED] = updated.lockScreenEnabled
+            prefs[Keys.LOCK_SCREEN_ON_WAKE] = updated.lockScreenOnWake
+            prefs[Keys.LOCK_SCREEN_CLOCK_STYLE] = updated.lockScreenClockStyle.name
+            prefs[Keys.LOCK_SCREEN_OWNER_TEXT] = updated.lockScreenOwnerText
+            prefs[Keys.LOCK_SCREEN_SHOW_PULSE] = updated.lockScreenShowDevicePulse
+            prefs[Keys.LOCK_SCREEN_SHOW_QUICK_ACTIONS] = updated.lockScreenShowQuickActions
+            prefs[Keys.LOCK_SCREEN_PIN_HASH] = updated.lockScreenPinHash
+            prefs[Keys.LOCK_SCREEN_PIN_SALT] = updated.lockScreenPinSalt
+            prefs[Keys.LOCK_SCREEN_SHORTCUT_SYNCED_V1] = updated.lockScreenShortcutSyncedV1
         }
     }
 
@@ -246,12 +275,25 @@ class SettingsStore(private val context: Context) {
             nexusSearchBaseUrl = prefs[Keys.NEXUS_SEARCH_URL] ?: "http://127.0.0.1:8787",
             nexusAiBaseUrl = prefs[Keys.NEXUS_AI_URL] ?: "http://127.0.0.1:8790",
             aiSaveHistory = prefs[Keys.AI_SAVE_HISTORY] ?: true,
+            heyNexusEnabled = prefs[Keys.HEY_NEXUS_ENABLED] ?: false,
+            aiVoiceRepliesEnabled = prefs[Keys.AI_VOICE_REPLIES_ENABLED] ?: true,
+            aiVoiceRate = prefs[Keys.AI_VOICE_RATE] ?: 1.05f,
+            aiContinuousMode = prefs[Keys.AI_CONTINUOUS_MODE] ?: true,
             nexusDesktopHost = prefs[Keys.NEXUS_DESKTOP_HOST] ?: "",
             browserHomeUrl = prefs[Keys.BROWSER_HOME_URL] ?: "https://www.android-x86.org/",
             browserHttpsOnly = prefs[Keys.BROWSER_HTTPS_ONLY] ?: true,
             privacySaveSearchHistory = prefs[Keys.PRIVACY_SAVE_SEARCH_HISTORY] ?: true,
             securityBlockHttpLinks = prefs[Keys.SECURITY_BLOCK_HTTP] ?: true,
-            autoBackupReminder = prefs[Keys.AUTO_BACKUP_REMINDER] ?: false
+            autoBackupReminder = prefs[Keys.AUTO_BACKUP_REMINDER] ?: false,
+            lockScreenEnabled = prefs[Keys.LOCK_SCREEN_ENABLED] ?: true,
+            lockScreenOnWake = prefs[Keys.LOCK_SCREEN_ON_WAKE] ?: false,
+            lockScreenClockStyle = safeEnum(prefs[Keys.LOCK_SCREEN_CLOCK_STYLE], LockScreenClockStyle.GLASS_DISPLAY),
+            lockScreenOwnerText = prefs[Keys.LOCK_SCREEN_OWNER_TEXT] ?: "NEXUS OS · Powered by Android",
+            lockScreenShowDevicePulse = prefs[Keys.LOCK_SCREEN_SHOW_PULSE] ?: true,
+            lockScreenShowQuickActions = prefs[Keys.LOCK_SCREEN_SHOW_QUICK_ACTIONS] ?: true,
+            lockScreenPinHash = prefs[Keys.LOCK_SCREEN_PIN_HASH] ?: "",
+            lockScreenPinSalt = prefs[Keys.LOCK_SCREEN_PIN_SALT] ?: "",
+            lockScreenShortcutSyncedV1 = prefs[Keys.LOCK_SCREEN_SHORTCUT_SYNCED_V1] ?: false
         )
     }
 

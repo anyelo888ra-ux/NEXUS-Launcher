@@ -53,6 +53,8 @@ contextBridge.exposeInMainWorld('nexusDesktop', {
   adbQuickAction: (payload) => ipcRenderer.invoke('nexus:adb-quick-action', payload),
   provisionNexus: (payload) => ipcRenderer.invoke('nexus:provision-nexus', payload),
   restoreStockLauncher: (payload) => ipcRenderer.invoke('nexus:restore-stock-launcher', payload),
+  installBootAnimation: (payload) => ipcRenderer.invoke('nexus:install-bootanimation', payload),
+  restoreBootAnimation: (payload) => ipcRenderer.invoke('nexus:restore-bootanimation', payload),
   onProvisionStep: (cb) => ipcRenderer.on('nexus:provision-step', (_, data) => cb(data)),
   cancelDownload: (id) => ipcRenderer.invoke('nexus:cancel-download', id),
   onDownloadProgress: (cb) => ipcRenderer.on('nexus:download-progress', (_, data) => cb(data)),

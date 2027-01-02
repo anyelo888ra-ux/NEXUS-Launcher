@@ -29,6 +29,7 @@ import com.example.nexus.core.model.UpdateChannel
 import com.example.nexus.core.model.UpdateCheckState
 import com.example.nexus.core.model.UpdateReleaseInfo
 import com.example.nexus.core.model.WallpaperSourceType
+import com.example.nexus.lockscreen.LockPinCodec
 import com.example.nexus.updater.UpdateRepository
 import com.example.nexus.wallpaper.WallpaperManagerHelper
 import com.example.nexus.wallpaper.WallpaperTarget
@@ -75,6 +76,9 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _activeHomePage = MutableStateFlow(0)
     val activeHomePage: StateFlow<Int> = _activeHomePage.asStateFlow()
+
+    private val _isLocked = MutableStateFlow(false)
+    val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
 
     private val _rawInstalledApps = MutableStateFlow<List<InstalledApp>>(emptyList())
     private val _appsLoading = MutableStateFlow(true)
@@ -189,8 +193,12 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         _rawInstalledApps.value = apps
         if (seedWorkspace) {
             repository.seedInitialWorkspaceIfEmpty(apps)
-            if (!repository.settings.first().builtInShortcutsSyncedV2) {
+            val currentPrefs = repository.settings.first()
+            if (!currentPrefs.builtInShortcutsSyncedV2) {
                 repository.syncBuiltInShortcutsV2()
+            }
+            if (!currentPrefs.lockScreenShortcutSyncedV1) {
+                repository.syncLockScreenShortcutV1()
             }
         } else if (apps.isNotEmpty()) {
             repository.pruneUninstalledPackages(apps.map { it.packageName }.toSet())
@@ -277,8 +285,53 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             GestureAction.DESKTOP_MENU -> Unit
+            GestureAction.LOCK_SCREEN -> lockNow()
             GestureAction.NONE -> Unit
         }
+    }
+
+    fun lockNow() {
+        if (!settings.value.lockScreenEnabled) {
+            emitToast("Activa la pantalla de bloqueo NEXUS en Ajustes.")
+            return
+        }
+        _isDrawerOpen.value = false
+        _openFolderId.value = null
+        _showWidgetPicker.value = false
+        _isLocked.value = true
+    }
+
+    fun unlock() {
+        _isLocked.value = false
+    }
+
+    fun setLockPin(pin: String) {
+        if (pin.length != 4 || !pin.all { it.isDigit() }) {
+            emitToast("El PIN debe contener exactamente 4 dígitos.")
+            return
+        }
+        val salt = LockPinCodec.generateSalt()
+        val hash = LockPinCodec.hashPin(pin, salt)
+        viewModelScope.launch {
+            repository.updateSettings {
+                it.copy(lockScreenPinSalt = salt, lockScreenPinHash = hash)
+            }
+            emitToast("PIN de bloqueo NEXUS guardado.")
+        }
+    }
+
+    fun clearLockPin() {
+        viewModelScope.launch {
+            repository.updateSettings {
+                it.copy(lockScreenPinSalt = "", lockScreenPinHash = "")
+            }
+            emitToast("PIN de bloqueo eliminado.")
+        }
+    }
+
+    fun verifyLockPin(pin: String): Boolean {
+        val s = settings.value
+        return LockPinCodec.verifyPin(pin, s.lockScreenPinSalt, s.lockScreenPinHash)
     }
 
     fun launchApp(packageName: String, activityName: String? = null) {

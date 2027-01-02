@@ -29,7 +29,9 @@ data class AiChatMessage(
     val fromUser: Boolean,
     val text: String,
     val badge: String,
-    val proposedAction: AiProposedAction? = null
+    val proposedAction: AiProposedAction? = null,
+    val deviceAction: NexusDeviceAction? = null,
+    val actionStatus: String? = null
 )
 
 object NexusAiClient {

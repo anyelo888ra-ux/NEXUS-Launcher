@@ -37,6 +37,13 @@
       {
         "from": "../shared-api/android-images.json",
         "to": "android-images.json"
+      },
+      {
+        "from": "assets",
+        "to": "assets",
+        "filter": [
+          "bootanimation-android*.zip"
+        ]
       }
     ],
     "win": {

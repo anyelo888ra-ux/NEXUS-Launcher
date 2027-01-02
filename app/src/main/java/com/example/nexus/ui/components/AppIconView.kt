@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -191,6 +192,7 @@ fun NexusShortcutTile(
         DesktopItemType.SHORTCUT_ECOSYSTEM -> Icons.Rounded.Hub to listOf(Color(0xFF0EA5E9), Color(0xFF34D399))
         DesktopItemType.SHORTCUT_NEXUS_STORE -> Icons.Rounded.Storefront to listOf(Color(0xFF06B6D4), Color(0xFF10B981))
         DesktopItemType.SHORTCUT_AI -> Icons.Rounded.AutoAwesome to listOf(Color(0xFF7C3AED), Color(0xFFEC4899))
+        DesktopItemType.SHORTCUT_LOCK_SCREEN -> Icons.Rounded.Lock to listOf(Color(0xFF0EA5E9), Color(0xFF6366F1))
         else -> Icons.Rounded.Apps to listOf(Color(0xFF0EA5E9), Color(0xFF14B8A6))
     }
 

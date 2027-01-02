@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -135,7 +136,8 @@ fun HomeScreen(
     onDeleteFolder: (Long) -> Unit,
     onResizeWidgetHeight: (PlacedWidget, Int) -> Unit,
     onMoveWidgetPage: (PlacedWidget) -> Unit,
-    onRemoveWidget: (PlacedWidget) -> Unit
+    onRemoveWidget: (PlacedWidget) -> Unit,
+    onLockScreen: () -> Unit = {}
 ) {
     val appsByPackage = remember(installedApps) { installedApps.associateBy { it.packageName } }
     val foldersById = remember(folders) { folders.associateBy { it.id } }
@@ -350,6 +352,18 @@ fun HomeScreen(
                             tint = wallpaperTextColor
                         )
                     }
+                    if (settings.lockScreenEnabled) {
+                        IconButton(
+                            onClick = onLockScreen,
+                            modifier = Modifier.testTag("home_lock_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "Bloquear pantalla (NEXUS Lock)",
+                                tint = wallpaperTextColor
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = { onNavigate(AppScreen.SETTINGS) },
                         modifier = Modifier.testTag("home_settings_button")
@@ -543,6 +557,7 @@ fun HomeScreen(
                                                     DesktopItemType.SHORTCUT_ECOSYSTEM -> onNavigate(AppScreen.ECOSYSTEM)
                                                     DesktopItemType.SHORTCUT_NEXUS_STORE -> onNavigate(AppScreen.NEXUS_STORE)
                                                     DesktopItemType.SHORTCUT_AI -> onNavigate(AppScreen.AI_ASSISTANT)
+                                                    DesktopItemType.SHORTCUT_LOCK_SCREEN -> onLockScreen()
                                                 }
                                             },
                                             onLongClick = { contextItem = item }
@@ -654,6 +669,7 @@ fun HomeScreen(
                                             DesktopItemType.SHORTCUT_ECOSYSTEM -> onNavigate(AppScreen.ECOSYSTEM)
                                             DesktopItemType.SHORTCUT_NEXUS_STORE -> onNavigate(AppScreen.NEXUS_STORE)
                                             DesktopItemType.SHORTCUT_AI -> onNavigate(AppScreen.AI_ASSISTANT)
+                                            DesktopItemType.SHORTCUT_LOCK_SCREEN -> onLockScreen()
                                         }
                                     },
                                     onLongClick = { contextItem = item }
@@ -861,6 +877,11 @@ fun HomeScreen(
                     }
                     DialogAction(Icons.Rounded.AutoAwesome, "NEXUS AI (opcional)") {
                         showDesktopQuickMenu = false; onNavigate(AppScreen.AI_ASSISTANT)
+                    }
+                    if (settings.lockScreenEnabled) {
+                        DialogAction(Icons.Rounded.Lock, "Bloquear pantalla (NEXUS Lock)") {
+                            showDesktopQuickMenu = false; onLockScreen()
+                        }
                     }
                     DialogAction(Icons.Rounded.Settings, "NEXUS Settings") {
                         showDesktopQuickMenu = false; onNavigate(AppScreen.SETTINGS)
