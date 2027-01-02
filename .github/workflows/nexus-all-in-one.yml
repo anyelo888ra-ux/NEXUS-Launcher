@@ -207,6 +207,30 @@ jobs:
       - name: Setup Gradle with cache
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Accept Android SDK licenses & ensure SDK 37
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -n "$SDK_ROOT" ] && [ -d "$SDK_ROOT" ]; then
+            mkdir -p "$SDK_ROOT/licenses"
+            printf '\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n' >> "$SDK_ROOT/licenses/android-sdk-license"
+            printf '\n84831b9409646a918e30573bab4c9c91346d8abd\n' >> "$SDK_ROOT/licenses/android-sdk-preview-license"
+            SDKMGR=$(command -v sdkmanager || find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+            if [ -n "$SDKMGR" ]; then
+              yes | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+              "$SDKMGR" --sdk_root="$SDK_ROOT" "platforms;android-37" "platform-tools" >/dev/null 2>&1 || true
+            fi
+          fi
+
+      - name: Restore optional google-services.json from secrets
+        env:
+          GOOGLE_SERVICES_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_B64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_B64" | base64 -d > app/google-services.json
+            echo "Restored app/google-services.json from secret."
+          fi
+
       - name: Grant execute permission to gradlew
         run: chmod +x gradlew
 
@@ -214,7 +238,7 @@ jobs:
         run: ./gradlew --version
 
       - name: Run unit & Robolectric tests
-        run: ./gradlew test :app:testDebugUnitTest --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
 
       - name: Upload unit test reports
         if: always()
